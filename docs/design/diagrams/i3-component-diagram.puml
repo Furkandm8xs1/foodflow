@@ -1,0 +1,95 @@
+@startuml i3-component-diagram
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 11
+skinparam packageStyle rectangle
+
+title FoodFlow Iteration 3 — Microservices Component & Context Diagram (D2)
+
+actor "Customer / Owner / Courier" as User
+
+component "Console Client\n(client/)\nNo data · No rules\nHTTP via httpx" as Client #EEF5FF
+
+package "Catalog Service (Port 8001)" as CatalogPkg #F4FBF4 {
+  component "API Tier\nFastAPI Routers + Pydantic" as CatAPI
+  component "Domain Tier\nRestaurant, OpeningHours,\nMenuItem (BR-10, F8, BR-17)" as CatDom
+  interface "RestaurantRepository\n<<Protocol>>" as CatRepoIf
+  component "DAL Tier\nSQLiteRestaurantRepo\n(sqlite3, no ORM)" as CatDAL
+  database "catalog.db" as CatDB #E8F5E9
+  file "logs/catalog.log" as CatLog
+
+  CatAPI --> CatDom : calls
+  CatDom ..> CatRepoIf : depends on (DIP)
+  CatDAL -up-|> CatRepoIf : implements
+  CatDAL --> CatDB : param SQL
+  CatAPI ..> CatLog
+}
+
+package "Ordering Service (Port 8002)" as OrderingPkg #FFF9EC {
+  component "API Tier\nFastAPI Routers + Pydantic" as OrdAPI
+  component "Domain Tier\nCustomer, Cart, Order, OrderStatus,\nDeliveryFeeCalculator\n(BR-1..9, BR-11..14, BR-17)" as OrdDom
+  interface "Ordering Repositories\n<<Protocol>>" as OrdRepoIf
+  interface "CatalogGateway\n<<Protocol>>" as CatGwIf
+  interface "DeliveryGateway\n<<Protocol>>" as DelGwIf
+  component "DAL Tier\nSQLite Repos\n(sqlite3, no ORM)" as OrdDAL
+  component "HTTP Gateways\nHttpxCatalogGateway\nHttpxDeliveryGateway" as OrdGW
+  database "ordering.db" as OrdDB #FFF3CD
+  file "logs/ordering.log" as OrdLog
+
+  OrdAPI --> OrdDom : calls
+  OrdDom ..> OrdRepoIf : depends on (DIP)
+  OrdDom ..> CatGwIf : depends on (DIP)
+  OrdDom ..> DelGwIf : depends on (DIP)
+  OrdDAL -up-|> OrdRepoIf : implements
+  OrdGW -up-|> CatGwIf : implements
+  OrdGW -up-|> DelGwIf : implements
+  OrdDAL --> OrdDB : param SQL
+  OrdAPI ..> OrdLog
+}
+
+package "Delivery Service (Port 8003)" as DeliveryPkg #F8F3FF {
+  component "API Tier\nFastAPI Routers + Pydantic" as DelAPI
+  component "Domain Tier\nCourier, CourierDispatcher,\nWaitingQueue\n(BR-15, BR-16)" as DelDom
+  interface "Delivery Repositories\n<<Protocol>>" as DelRepoIf
+  interface "OrderingGateway\n<<Protocol>>" as OrdGwIf
+  component "DAL Tier\nSQLite Repos\n(sqlite3, no ORM)" as DelDAL
+  component "HTTP Gateway\nHttpxOrderingGateway" as DelGW
+  database "delivery.db" as DelDB #EDE7F6
+  file "logs/delivery.log" as DelLog
+
+  DelAPI --> DelDom : calls
+  DelDom ..> DelRepoIf : depends on (DIP)
+  DelDom ..> OrdGwIf : depends on (DIP)
+  DelDAL -up-|> DelRepoIf : implements
+  DelGW -up-|> OrdGwIf : implements
+  DelDAL --> DelDB : param SQL
+  DelAPI ..> DelLog
+}
+
+artifact "Seed Data (Read-Only)\ndata/restaurants.json\ndata/districts.json\ndata/couriers.json" as Seed #F5F5F5
+
+User --> Client : CLI commands
+Client --> CatAPI : HTTP REST :8001\n(browse, menu, owner)
+Client --> OrdAPI : HTTP REST :8002\n(customer, cart, orders)
+Client --> DelAPI : HTTP REST :8003\n(courier login/status/deliver)
+
+OrdGW --> CatAPI : Sync REST (httpx, timeout)\nBR-10 open · BR-17 price/avail
+OrdGW --> DelAPI : Sync REST (httpx, timeout)\nPOST /assignments (BR-15)
+DelGW --> OrdAPI : Sync REST (httpx, timeout)\npicked-up / delivered / assign-courier (BR-14)
+
+Seed ..> CatDAL : first-start seed
+Seed ..> OrdDAL : first-start seed\n(districts)
+Seed ..> DelDAL : first-start seed\n(couriers + districts)
+
+note bottom of OrderingPkg
+  **SOLID DIP & Failure Isolation**
+  - Each service owns an exclusive SQLite DB (no shared DB).
+  - Domain defines Protocol interfaces; DAL & httpx gateways implement them.
+  - On downstream timeout/503, caller refuses cleanly with 503 and never half-saves.
+  - All 3 services inject Clock from FOODFLOW_TIME.
+end note
+
+@enduml
