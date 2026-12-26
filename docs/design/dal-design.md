@@ -1,132 +1,96 @@
-# Data Access Layer Design — Repository Interfaces, DAL Classes & State Files (D4 / D5 / D6)
+# Data Access Layer & Gateway Design — SQLite Per Service & `httpx` Gateways (D2 / D4 / D6)
 
-*Owner: Furkan Ali Çetin — reviewed by the team before the `i2-design` tag.*
+> **Change Log (Iteration 2 → Iteration 3):**
+> - **2026-12-26 (Furkan Ali Çetin):** Migrated the Iteration 2 Java JSON-file DAL (`foodflow.dal` + `data/state/*.json`) to Python 3.12+ **hand-written `sqlite3` repositories** with **one isolated SQLite database per microservice** (`catalog.db`, `ordering.db`, `delivery.db`). Added concrete `httpx` cross-service gateway specifications (`HttpxCatalogGateway`, `HttpxDeliveryGateway`, `HttpxOrderingGateway`) behind domain-owned `Protocol` interfaces, atomic transaction rules preventing half-saves on `503` downstream failures, and explicit prohibition enforcement (no ORM, no Pydantic-as-DB, no `pickle`, no `__dict__`).
 
-This document explains the persistence part of the FoodFlow Iteration 2 design: the repository interfaces the **domain** owns, the classes of the **`foodflow.dal`** tier that implement them, the JSON state files, and how the objects are created at start-up. It completes the Domain DCD ([`dcd-domain.md`](dcd-domain.md), Parts 1–3) and the architecture rationale ([`architecture.md`](architecture.md)).
+*Owner: Furkan Ali Çetin — reviewed by Team 11 before the `i3-design` tag.*  
+*Diagrams: [`diagrams/i3-component-diagram.puml`](diagrams/i3-component-diagram.puml) · [`diagrams/i3-dcd-ordering-dal-api.puml`](diagrams/i3-dcd-ordering-dal-api.puml) · [`diagrams/package-diagram.puml`](diagrams/package-diagram.puml)*
 
-## 1. Diagrams
+---
 
-| Part | Content | Source | Export |
+## 1. Persistence Isolation: One SQLite Database per Service
+
+No service ever reads or writes another service's database file. Every SQL query is **hand-written and parameterised** (`?` placeholders) using Python's standard `sqlite3` module with `PRAGMA foreign_keys = ON`.
+
+| Service | SQLite File (`DB_PATH`) | Read-Only Seed File(s) (`SEED_DATA_DIR`) | Tables Owned | Log File (`LOG_PATH`) |
+|---|---|---|---|---|
+| **Catalog (`8001`)** | `runtime/catalog/catalog.db` *(Docker: `/data/catalog.db`)* | `data/restaurants.json` | `restaurants`, `opening_hours`, `menu_items` | `logs/catalog.log` |
+| **Ordering (`8002`)** | `runtime/ordering/ordering.db` *(Docker: `/data/ordering.db`)* | `data/districts.json` | `districts`, `district_distances`, `customers`, `carts`, `cart_lines`, `orders`, `order_lines` | `logs/ordering.log` |
+| **Delivery (`8003`)** | `runtime/delivery/delivery.db` *(Docker: `/data/delivery.db`)* | `data/couriers.json`, `data/districts.json` | `districts`, `district_distances`, `couriers`, `active_jobs`, `waiting_queue` | `logs/delivery.log` |
+
+Reference JSON files under `data/` are mounted **read-only** in Docker Compose (`./data:/app/data:ro`) and are **never modified** by any service (`git diff data/*.json` always stays empty).
+
+---
+
+## 2. Domain-Owned `Protocol` Interfaces (SOLID DIP & ISP)
+
+Every service defines its own repository and gateway `Protocol`s inside `services/<name>/domain/ports.py`:
+
+| Service | Protocol Interface (`domain/ports.py`) | Concrete Implementation (`dal/`) | Core Operations |
 |---|---|---|---|
-| D4 Part 4 | Repository and logger **interfaces** in `foodflow.domain.repositories` (all operations, typed) | [`dcd-repository-interfaces.puml`](diagrams/dcd-repository-interfaces.puml) | [`.png`](diagrams/dcd-repository-interfaces.png) |
-| D4 Part 5a | `JsonCustomerRepository`, `JsonRestaurantRepository`, `JsonOrderRepository`, `JsonFileStore`, `DataAccessException` | [`dcd-dal-repositories-orders.puml`](diagrams/dcd-dal-repositories-orders.puml) | [`.png`](diagrams/dcd-dal-repositories-orders.png) |
-| D4 Part 5b | `JsonCourierRepository`, `JsonDistrictRepository`, `FileAuditLogger` | [`dcd-dal-repositories-delivery.puml`](diagrams/dcd-dal-repositories-delivery.puml) | [`.png`](diagrams/dcd-dal-repositories-delivery.png) |
-| D4 Part 6 | Field-by-field JSON mappers and `JsonFieldReader` | [`dcd-dal-mappers.puml`](diagrams/dcd-dal-mappers.puml) | [`.png`](diagrams/dcd-dal-mappers.png) |
-| D5 | Start-up: composition root, `--time` clock, loading and the damaged-state check | [`dsd-dal-startup-restore.puml`](diagrams/dsd-dal-startup-restore.puml) | [`.png`](diagrams/dsd-dal-startup-restore.png) |
-| D5 | What happens in the DAL when an order is saved and loaded | [`dsd-dal-order-persistence.puml`](diagrams/dsd-dal-order-persistence.puml) | [`.png`](diagrams/dsd-dal-order-persistence.png) |
+| **Catalog** | `RestaurantRepository` | `SqliteRestaurantRepository` | `find_all()`, `find_by_id(restaurant_id)`, `find_by_item_id(item_id)`, `save_menu_item(...)`, `update_menu_item(...)` |
+| **Ordering** | `CustomerRepository` | `SqliteCustomerRepository` | `find_by_id(customer_id)`, `find_by_email(email)`, `exists_by_email(email)`, `create(customer)` |
+| **Ordering** | `CartRepository` | `SqliteCartRepository` | `find_by_customer_id(customer_id)`, `save(cart)`, `clear(customer_id)` |
+| **Ordering** | `OrderRepository` | `SqliteOrderRepository` | `find_by_id(order_id)`, `find_by_customer_id(customer_id)`, `find_by_restaurant_id(restaurant_id, status)`, `next_order_id()`, `save(order)` |
+| **Ordering** | `DistrictRepository` | `SqliteDistrictRepository` | `is_known_district(name)`, `canonical_name(name)`, `distance_km(from_district, to_district)` |
+| **Ordering** | `CatalogGateway` | `HttpxCatalogGateway` | `get_item_with_restaurant(item_id)`, `get_restaurant_menu(restaurant_id)`, `is_restaurant_open(restaurant_id, at)` |
+| **Ordering** | `DeliveryGateway` | `HttpxDeliveryGateway` | `request_assignment(order_id, restaurant_district, customer_district)` |
+| **Delivery** | `CourierRepository` | `SqliteCourierRepository` | `find_all()`, `find_by_id(courier_id)`, `save(courier)`, `find_active_job(courier_id)`, `save_active_job(...)`, `delete_active_job(order_id)` |
+| **Delivery** | `WaitingQueueRepository` | `SqliteWaitingQueueRepository` | `enqueue(entry)`, `peek_oldest()`, `dequeue_oldest()`, `contains_order(order_id)` |
+| **Delivery** | `DistrictRepository` | `SqliteDistrictRepository` | `is_known_district(name)`, `distance_km(from_district, to_district)` |
+| **Delivery** | `OrderingGateway` | `HttpxOrderingGateway` | `mark_picked_up(order_id, courier_id)`, `mark_delivered(order_id, courier_id)`, `assign_courier(order_id, courier_id)` |
 
-The interface lifelines in the use-case DSDs (`orderRepo : OrderRepository`, `restRepo : RestaurantRepository`, `courierRepo : CourierRepository`, `districtRepo : DistrictRepository`, `logger : AuditLogger`) use exactly the operations of Part 4. The two DAL DSDs above show what happens *behind* those interfaces.
+---
 
-## 2. Repository Interfaces (domain tier)
+## 3. Startup, Seeding & `BR-18` Integrity Rules
 
-| Interface | Used by | Operations (see Part 4 for types) |
-|---|---|---|
-| `CustomerRepository` | `CustomerController`, `JsonOrderRepository` (to link orders to customers on load) | `findByEmail`, `existsByEmail`, `findAll`, `save` |
-| `RestaurantRepository` | `CustomerController`, `OwnerController` | `findById`, `findByItemId`, `findAll`, `save` |
-| `OrderRepository` | all three controllers, `CourierDispatcher` | `findByNumber`, `findByRestaurantId`, `findByCustomerEmail`, `findAll`, `save`, `maxOrderNumber`, `enqueueWaitingOrder`, `dequeueWaitingOrder`, `waitingOrderNumbers` |
-| `CourierRepository` | `CourierController`, `CourierDispatcher` | `findById`, `findAll`, `save` |
-| `DistrictRepository` | `CustomerController` (district check, `BR-4`), `DeliveryFeeCalculator`, `CourierDispatcher` | `findByName`, `isKnownDistrict`, `findAll`, `distanceKm` |
-| `AuditLogger` | all three controllers | `logOperation`, `logRefusal` |
+Each service's `Database` helper (`services/<name>/dal/database.py`) executes the following deterministic sequence at startup before the FastAPI app serves requests:
 
-Conventions:
-- `find…` returns `null` when nothing matches; the **caller** (a controller) turns that into a refusal. The DAL never decides a business rule.
-- Every mutating operation (`save`, `enqueueWaitingOrder`, `dequeueWaitingOrder`) writes its state file immediately, so the state survives a crash or `exit` (`F17`, `BR-18`).
-- `dequeueWaitingOrder()` removes and returns the **oldest** waiting order, or `null` when the queue is empty. Choosing *which courier* gets it is `CourierDispatcher`'s job (`BR-15`).
+1. Ensure parent directory of `DB_PATH` exists and open `sqlite3.connect(db_path)` with `row_factory = sqlite3.Row` and `PRAGMA foreign_keys = ON`.
+2. Execute `CREATE TABLE IF NOT EXISTS ...` DDL statements inside a single transaction.
+3. Run integrity check (`PRAGMA quick_check`) and verify required seed data:
+   - If the reference table (`restaurants` in Catalog; `districts` in Ordering; `couriers`/`districts` in Delivery) is **empty**, parse the corresponding immutable `data/*.json` file explicitly field-by-field and insert all seed rows in a **single atomic SQLite transaction**.
+   - If the reference table is **already populated** (subsequent restart), **skip seeding** so all runtime changes (menu price/availability edits, placed/accepted/delivered orders, customer registrations, courier online states & districts, waiting queue entries) survive restarts intact (`BR-18` — Demo Step 7).
+   - If a seed file is missing/malformed or the SQLite file is unreadable/corrupted, raise `DataAccessError` and abort service startup cleanly so no service runs with partial state.
+4. For Ordering, `SqliteOrderRepository.next_order_id()` returns `max(id) + 1` or `1001` when `orders` is empty, preserving strictly increasing order numbers across restarts (`BR-6`, `BR-18`).
+5. For Delivery, fresh seed sets every courier to `online = 0` and `active_order_id = NULL` in their home district (`data/couriers.json`), matching Demo Step 3.
 
-## 3. Files
+---
 
-| File | Kind | Written by FoodFlow? | Content |
-|---|---|---|---|
-| `data/restaurants.json` | reference | **never** | restaurants, `ownerPin`, `openingHours`, `minimumBasket`, menu with `available` |
-| `data/districts.json` | reference | **never** | district names, `sameDistrictKm`, symmetric distances |
-| `data/couriers.json` | reference | **never** | `C01 … C06`: name, start district, PIN |
-| `data/state/customers.json` | state | yes | registered customers |
-| `data/state/orders.json` | state | yes | all orders + FIFO `waitingQueue` |
-| `data/state/menus.json` | state | yes | full menu of every restaurant whose menu was changed |
-| `data/state/couriers.json` | state | yes | online flag, current district, active order of every courier |
-| `logs/foodflow.log` | log | appended | one line per operation or refusal (`F18`) |
+## 4. Explicit Row Mapping & Prohibitions Compliance
 
-`data/state/` and `logs/` are listed in `.gitignore`. Deleting `data/state/` resets the system to its first-start state.
+- **No ORM:** Zero imports of `sqlalchemy`, `sqlmodel`, `peewee`, `django`, `tortoise`, or `pony`.
+- **No Pydantic in DAL or Domain:** Pydantic models live exclusively in `services/<name>/api/schemas.py`. DAL repositories explicitly extract named columns (`row["subtotal"]`, `Decimal(row["unit_price"])`, `OrderStatus(row["status"])`) and explicitly bind parameters on `INSERT`/`UPDATE`.
+- **No `pickle` or `__dict__`:** Money values are stored as canonical 2-decimal `TEXT` (`"29.00"`), booleans as `INTEGER` (`0`/`1`), enums as string names (`"ACCEPTED"`), and `None` as SQL `NULL`.
+- **Atomicity & Transactions:** Multi-table writes (such as inserting an `Order` plus its `order_lines` and deleting the customer's `carts`/`cart_lines` on checkout) execute inside **one SQLite transaction** (`with conn:`). If any statement fails, SQLite rolls back the entire unit of work.
 
-### 3.1 State file formats (explicit fields only)
+---
 
-```json
-// data/state/customers.json
-{ "customers": [
-  { "name": "Ali Yılmaz", "email": "ali@example.com",
-    "district": "Kadıköy", "street": "Moda Caddesi 5" } ] }
-```
+## 5. Cross-Service Transaction & `503` No-Half-Save Strategy
 
-```json
-// data/state/orders.json
-{ "orders": [
-  { "number": 1001, "status": "PICKED_UP", "customerEmail": "ali@example.com",
-    "restaurantId": "R01", "restaurantName": "Kebapçı Mehmet", "restaurantDistrict": "Kadıköy",
-    "lines": [ { "itemId": "R01-02", "itemName": "Adana Kebap", "unitPrice": "220.00",
-                 "quantity": 1, "lineTotal": "220.00" } ],
-    "subtotal": "220.00", "deliveryFee": "29.00", "total": "249.00",
-    "preparationMinutes": 20, "rejectionReason": null, "assignedCourierId": "C01" } ],
-  "waitingQueue": [ 1003, 1005 ] }
-```
+Because SQLite transactions cannot span two separate microservices, every cross-service write follows a strict **Validate → Remote Call → Commit Local Transaction** order:
 
-```json
-// data/state/menus.json  (only restaurants whose menu changed)
-{ "menus": [
-  { "restaurantId": "R01", "items": [
-    { "id": "R01-01", "name": "Lahmacun", "category": "Main", "price": "150.00", "available": true },
-    { "id": "R01-04", "name": "Künefe", "category": "Dessert", "price": "110.00", "available": false } ] } ] }
-```
+1. **Ordering `accept_order` → Delivery `POST /assignments`:**
+   - Ordering loads the order and checks `belongs_to_restaurant`, `status == PLACED`, and `5 <= prep_minutes <= 90` in memory **without writing to `ordering.db`**.
+   - Ordering calls `DeliveryGateway.request_assignment(...)` with explicit timeout (`HTTP_TIMEOUT_SECONDS=3.0`).
+   - If Delivery is stopped or times out, `HttpxDeliveryGateway` raises `ServiceUnavailableError` → Ordering does **not** write to `ordering.db` → Order stays `PLACED` and API returns **`503`**.
+   - Only after Delivery responds `200` does Ordering transition the order to `ACCEPTED` (+ `assigned_courier_id`) and commit `ordering.db`.
+2. **Delivery `deliver_order` → Ordering `POST /orders/{id}/delivered`:**
+   - Delivery validates `courier` exists and `active_order_id == order_id` (`BR-16`) in memory.
+   - Delivery calls `OrderingGateway.mark_delivered(...)`.
+   - If Ordering refuses (`409` not `PICKED_UP`) or is down (`503`), Delivery leaves `delivery.db` untouched (courier retains active job).
+   - Only after Ordering confirms `200 DELIVERED` does Delivery update the courier's district, clear `active_order_id`, delete `active_jobs`, and commit `delivery.db`.
+3. **Bounded Retry (Optional Bonus):** `HttpxCatalogGateway` retries only **idempotent read-only `GET`** requests up to 2 times (`0.1s`, `0.2s` backoff) on transient transport errors/timeouts. Mutating `POST` calls across services are **never** blindly retried.
 
-```json
-// data/state/couriers.json
-{ "couriers": [
-  { "id": "C01", "online": true, "currentDistrict": "Kadıköy", "activeOrderNumber": 1001 },
-  { "id": "C06", "online": true, "currentDistrict": "Kadıköy", "activeOrderNumber": null } ] }
-```
+---
 
-*(The names and prices above are illustrative; the real values come from the I2 data files.)*
+## 6. Key DAL Design Decisions (Iteration 3)
 
-## 4. BR-18 — "Nothing yet" vs. "Damaged"
+### Decision I3-A — Hand-written `sqlite3` per service vs. Iteration 2 JSON files
+- **Alternative (rejected) — One JSON state file per service:** Simpler initial boilerplate, but rewriting entire JSON files on every cart/order mutation lacks multi-table transactions (e.g., saving an order and clearing the cart atomically) and requires custom file locking under concurrent HTTP requests to FastAPI.
+- **Chosen — Hand-written `sqlite3` with parameterised SQL (one `.db` file per service):** Uses Python's standard library (zero external DB daemon needed), gives ACID transactions across related tables (`orders` + `order_lines` + `carts`), enforces `FOREIGN KEY` and `UNIQUE` constraints (`BR-8` unique email, `BR-16` single active job), and satisfies the course requirement with zero ORM.
 
-| Situation | Behaviour |
-|---|---|
-| A **state** file does not exist | `JsonFileStore.readOptional` returns `null` → the repository starts empty / from the reference data (couriers offline in their start district). |
-| A **reference** file does not exist | `readRequired` throws `DataAccessException` → start-up stops. |
-| Malformed JSON, a missing or wrongly typed field, an unknown `OrderStatus`, a negative money value | `JsonFieldReader` / the mapper throws `DataAccessException` naming the file and field. |
-| Broken references: an order whose `customerEmail` is not a customer, a queue entry without an order, a courier id not in `couriers.json`, a duplicate id | the repository's `load()` throws `DataAccessException`. |
-
-Every `load()` builds its objects in **local** collections and assigns its fields only at the end. `App` calls all `load()` methods **before** it creates any controller; if one fails, `App` prints the message on `System.err` and exits with code 1. Therefore the program never runs with partial data.
-
-## 5. Design Decisions (DAL)
-
-### Decision C — Where do the repository interfaces live? (`ui → domain ← dal`)
-- **Alternative 1 (rejected) — interfaces in `dal` (`ui → domain → dal`):** simpler package graph, but then `Order`, `CourierDispatcher` and the controllers would import the DAL package; a change in storage would ripple into the domain, and unit tests would need the JSON classes.
-- **Alternative 2 (chosen) — interfaces in `foodflow.domain.repositories` (SOLID — DIP):** the domain states *what* it needs; `foodflow.dal` depends on the domain and implements it. Controllers can be tested with in-memory fakes and `Clock.fixed(...)`; a JDBC DAL could be added without editing the domain (**Protected Variations**, **OCP**).
-
-### Decision D — JSON trees + hand-written mappers vs. DTO records vs. reflection
-- **Rejected — `gson.toJson(order)` / `ObjectOutputStream`:** forbidden by the brief (Section 7), and it would couple the file format to private field names.
-- **Rejected — one DTO record per file read by Gson reflection:** allowed, but needs a DTO class for every nested shape and still a mapper to the domain; damaged-field messages are less precise.
-- **Chosen — `JsonObject` trees + one mapper class per aggregate (`CustomerJsonMapper`, `RestaurantJsonMapper`, `OrderJsonMapper`, `CourierJsonMapper`, `DistrictJsonMapper`):** every stored field is written and read explicitly; `JsonFieldReader` gives one consistent damaged-state check (**High Cohesion**). Repositories manage collections and files, mappers translate fields (**SRP**).
-
-### Decision E — Reference data stays untouched; state is stored as an overlay
-- Menu changes are stored in `data/state/menus.json` and replace the reference menu of that restaurant on load; courier online state, district and job are stored in `data/state/couriers.json` and combined with name/PIN from `data/couriers.json`. The reference files are never written (`git diff data/*.json` stays empty).
-
-### Decision F — Orders link to `Customer` objects, other references by id
-- An `Order` holds a reference to its `Customer` (`- customer : Customer`), so `orders.json` stores `customerEmail` and `JsonOrderRepository` resolves it through `CustomerRepository` while loading (customers are loaded first).
-- Restaurant name/district and courier are stored as ids/snapshots in the order, so a later menu or courier change cannot alter a placed order (`BR-7`, `BR-12`, `BR-17`).
-
-### Decision G — One file per aggregate, atomic writes
-- **Alternative (rejected) — one big `state.json`:** one write per command keeps all aggregates consistent, but every small change rewrites everything, and the four member slices would edit the same mapper.
-- **Chosen — one file per aggregate, each written atomically** (temp file + `ATOMIC_MOVE`). A single file is never half-written.
-- **Accepted risk:** a command that changes two aggregates (e.g. `acceptOrder` saves the order and the assigned courier) performs two writes directly after each other; a crash exactly between them could leave the two files out of step. The window is a few milliseconds and is recorded in the risk list; a database DAL with transactions (I3+) would remove it.
-
-## 6. Wiring Order in the Composition Root (`App.main`)
-
-1. `createClock(args)` — system clock, or `Clock.offset(...)` starting at `--time=YYYY-MM-DDTHH:mm`.
-2. Create `JsonFileStore`, the five mappers and the five `Json…Repository` objects (paths: `data/…`, `data/state/…`).
-3. `load()` in the order **districts → restaurants → couriers → customers → orders** (orders need customers).
-4. `new OrderNumberGenerator(orderRepo.maxOrderNumber() + 1)` (or `1001` without orders).
-5. Create `FileAuditLogger(logs/foodflow.log, clock)`, `DeliveryFeeCalculator`, `CourierDispatcher`, then the three controllers, all typed with the domain interfaces.
-6. Create `ConsoleUI` with the controllers and call `run()`.
-
-See [`dsd-dal-startup-restore.puml`](diagrams/dsd-dal-startup-restore.puml).
+### Decision I3-B — Replicated `districts` table in Ordering & Delivery vs. Shared DB / 4th Service
+- **Rejected — Shared SQLite file:** Explicitly forbidden by microservices principles and the Iteration 3 brief (*"Three services that share one database file — that is one program in three processes"*).
+- **Rejected — 4th "Geo Service":** Violates the brief's *"Keep it simple: three services"* scope and adds an extra network failure point during checkout.
+- **Chosen — Immutable `districts.json` seeded independently into `ordering.db` and `delivery.db`:** Preserves strict database-per-service isolation and zero unnecessary runtime coupling.
