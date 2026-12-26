@@ -2,6 +2,15 @@ target
 .git
 .idea
 *.iml
+.vscode
+.venv
+__pycache__
+*.pyc
+.pytest_cache
 docs
 *.md
-
+runtime
+logs
+*.db
+src
+pom.xml

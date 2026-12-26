@@ -1,0 +1,1 @@
+"""Console Client pytest suite."""

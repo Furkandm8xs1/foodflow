@@ -1,0 +1,1 @@
+"""Catalog pytest suite."""
