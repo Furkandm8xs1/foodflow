@@ -1,53 +1,48 @@
-# Software Design Document (SDD) — Iteration 2 (`i2-design`)
+# Software Design Document (SDD) — Iteration 3 (`i3-design`)
 
-This directory contains the complete Iteration 2 Phase 2 Design deliverables (**D4**, **D5**, and **D6**) for **FoodFlow (Team 11)**, frozen at the `i2-design` tag prior to Phase 3 Java implementation. Every diagram is stored both as PlantUML source (`.puml`) and as an exported `.png` readable at 100% zoom.
-
----
-
-## 1. D6 — Three-Tier Package Architecture & Rationale
-
-- **Rationale Document:** [`architecture.md`](architecture.md) (tier boundaries across `foodflow.ui`, `foodflow.domain`, `foodflow.dal`; SOLID Dependency Inversion for domain-owned repository interfaces; Composition Root constructor injection in `App.main` with `java.time.Clock` and zero static mutable state).
-- **Package Diagram:** [`diagrams/package-diagram.puml`](diagrams/package-diagram.puml) | [`diagrams/package-diagram.png`](diagrams/package-diagram.png)
+> **Change Log (Iteration 2 → Iteration 3):**
+> - **2026-12-26 (Furkan Ali Çetin):** Updated the Software Design Document index from Iteration 2 (`i2-design`, Java monolith) to Iteration 3 (`i3-design`, Python 3.12+ microservices: Catalog `8001`, Ordering `8002`, Delivery `8003`, Console Client). Added D2 Service Decomposition, D3 Frozen API Contract, updated Package Diagram, updated SQLite DAL & Gateway Design, and Ordering DAL/API Python DCD. Legacy Iteration 2 diagram files remain preserved in git history (`iteration-2` tag) and will be retired/replaced as each member merges their Iteration 3 Python DCDs and cross-service DSDs prior to `i3-design`.
 
 ---
 
-## 2. D4 — Fully Dressed Design Class Diagrams (DCD)
+## 1. D2 — Service Decomposition & Architecture Rationale
 
-To ensure 100% readability at 100% zoom, the Design Class Diagram is split cleanly by tier and sub-package, showing every visibility marker, typed attribute/collection, typed parameter, return type, stereotype, and GRASP/SOLID note:
-
-| Part | Tier / Sub-package | Document & Classes Covered | PlantUML Source | Exported PNG |
-|---|---|---|---|---|
-| **Part 1** | `foodflow.domain` & `.model` | [`dcd-domain.md`](dcd-domain.md) — `Customer`, `CustomerRegistry`, `DeliveryAddress`, `Texts`, `PlatformParticipant`, `Courier`, `District`, `DistrictDistance` | [`dcd-domain-participants-districts.puml`](diagrams/dcd-domain-participants-districts.puml) | [`.png`](diagrams/dcd-domain-participants-districts.png) |
-| **Part 2** | `foodflow.domain.model` | [`dcd-domain.md`](dcd-domain.md) — `Restaurant`, `OpeningHours`, `MenuItem`, `Cart`, `CartLine` | [`dcd-domain-restaurant-cart.puml`](diagrams/dcd-domain-restaurant-cart.puml) | [`.png`](diagrams/dcd-domain-restaurant-cart.png) |
-| **Part 3** | `foodflow.domain`, `.model` & `.services` | [`dcd-domain.md`](dcd-domain.md) — `Order`, `OrderLine`, `OrderStatus`, `OrderNumberGenerator`, `DeliveryFeeCalculator`, `CourierDispatcher` | [`dcd-domain-order-services.puml`](diagrams/dcd-domain-order-services.puml) | [`.png`](diagrams/dcd-domain-order-services.png) |
-| **Part 4** | `foodflow.domain.repositories` | [`dal-design.md`](dal-design.md) — `CustomerRepository`, `RestaurantRepository`, `OrderRepository`, `CourierRepository`, `DistrictRepository`, `AuditLogger` | [`dcd-repository-interfaces.puml`](diagrams/dcd-repository-interfaces.puml) | [`.png`](diagrams/dcd-repository-interfaces.png) |
-| **Part 5a** | `foodflow.dal` | [`dal-design.md`](dal-design.md) — `JsonCustomerRepository`, `JsonRestaurantRepository`, `JsonOrderRepository`, `JsonFileStore`, `DataAccessException` | [`dcd-dal-repositories-orders.puml`](diagrams/dcd-dal-repositories-orders.puml) | [`.png`](diagrams/dcd-dal-repositories-orders.png) |
-| **Part 5b** | `foodflow.dal` | [`dal-design.md`](dal-design.md) — `JsonCourierRepository`, `JsonDistrictRepository`, `FileAuditLogger` | [`dcd-dal-repositories-delivery.puml`](diagrams/dcd-dal-repositories-delivery.puml) | [`.png`](diagrams/dcd-dal-repositories-delivery.png) |
-| **Part 6** | `foodflow.dal` | [`dal-design.md`](dal-design.md) — `CustomerJsonMapper`, `RestaurantJsonMapper`, `OrderJsonMapper`, `CourierJsonMapper`, `DistrictJsonMapper`, `JsonFieldReader` | [`dcd-dal-mappers.puml`](diagrams/dcd-dal-mappers.puml) | [`.png`](diagrams/dcd-dal-mappers.png) |
-| **Part 7** | `foodflow` & `foodflow.ui` | [`customer-ui-design.md`](customer-ui-design.md) — `App`, `ConsoleUI`, `ActiveRole`, `Command`, `ConsoleFormatter`, `InvalidInputException` | [`dcd-ui-tier.puml`](diagrams/dcd-ui-tier.puml) | [`.png`](diagrams/dcd-ui-tier.png) |
-| **Part 8a** | `foodflow.domain.controllers` | [`customer-ui-design.md`](customer-ui-design.md) — `CustomerController`, `CartSummary`, `RestaurantSummary` | [`dcd-customer-controller.puml`](diagrams/dcd-customer-controller.puml) | [`.png`](diagrams/dcd-customer-controller.png) |
-| **Part 8b** | `foodflow.domain.controllers` | `OwnerController` (`UC8–UC10`) & `CourierController` (`UC11–UC13`) | [`dcd-owner-courier-controllers.puml`](diagrams/dcd-owner-courier-controllers.puml) | [`.png`](diagrams/dcd-owner-courier-controllers.png) |
+- **Service Decomposition (D2):** [`i3-service-decomposition.md`](i3-service-decomposition.md) (`service → data → rules → calls` table + ½-page cohesion/coupling rationale)
+- **Component / Context Diagram (D2):** [`diagrams/i3-component-diagram.puml`](diagrams/i3-component-diagram.puml)
+- **Three-Tier & Package Architecture Rationale:** [`architecture.md`](architecture.md)
+- **Updated Package Diagram:** [`diagrams/package-diagram.puml`](diagrams/package-diagram.puml)
+- **SQLite Per-Service DAL & `httpx` Gateway Design:** [`dal-design.md`](dal-design.md)
+- **Python Developer & Folder Contract:** [`../guides/i3-python-dev-guide.md`](../guides/i3-python-dev-guide.md)
 
 ---
 
-## 3. D5 — Design Sequence Diagrams (DSD)
+## 2. D3 — API Specification & OpenAPI Documents
 
-Every use case and every system operation of **Place Order**, **Process Order**, and **Deliver Order** is modeled with typed lifelines (`name : Type`), typed messages, `alt` / `loop` / `opt` frames, DAL repository calls, and GRASP/SOLID notes:
+- **Frozen REST API Contract (all 3 services + Console Client map):** [`i3-api-contract.md`](i3-api-contract.md)
+- **Exported FastAPI OpenAPI Specs (Phase 3 — Ediz):**
+  - `openapi/catalog-openapi.json` *(Catalog `8001`)*
+  - `openapi/ordering-openapi.json` *(Ordering `8002`)*
+  - `openapi/delivery-openapi.json` *(Delivery `8003`)*
 
-| Actor / Area | Use Case(s) | System Operations Covered | PlantUML Source | Exported PNG |
-|---|---|---|---|---|
-| **Customer** | `UC1` Identify Customer | `registerCustomer`, `loginCustomer` | [`dsd-customer-identify.puml`](diagrams/dsd-customer-identify.puml) | [`.png`](diagrams/dsd-customer-identify.png) |
-| **Customer** | `UC2`, `UC3` Browse & Menu | `listRestaurants`, `viewMenu` | [`dsd-customer-browse.puml`](diagrams/dsd-customer-browse.puml) | [`.png`](diagrams/dsd-customer-browse.png) |
-| **Customer** | `UC4` Manage Cart | `addItem` (plus `changeQuantity`, `removeItem`, `clearCart`, `viewCart`) | [`dsd-customer-add-item.puml`](diagrams/dsd-customer-add-item.puml) | [`.png`](diagrams/dsd-customer-add-item.png) |
-| **Customer** | `UC5` Place Order | `placeOrder` | [`dsd-customer-place-order.puml`](diagrams/dsd-customer-place-order.puml) | [`.png`](diagrams/dsd-customer-place-order.png) |
-| **Customer** | `UC6`, `UC7` Cancel & Track | `cancelOrder`, `listMyOrders` | [`dsd-customer-orders.puml`](diagrams/dsd-customer-orders.puml) | [`.png`](diagrams/dsd-customer-orders.png) |
-| **Restaurant Owner** | `UC8`, `UC10` Auth & Orders | `loginOwner`, `listRestaurantOrders` | [`dsd-login-owner.puml`](diagrams/dsd-login-owner.puml) | [`.png`](diagrams/dsd-login-owner.png) |
-| **Restaurant Owner** | `UC10` Process Order | `acceptOrder` (incl. `BR-15` courier dispatch / FIFO queue) | [`dsd-accept-order.puml`](diagrams/dsd-accept-order.puml) | [`.png`](diagrams/dsd-accept-order.png) |
-| **Restaurant Owner** | `UC10` Process Order | `rejectOrder` | [`dsd-reject-order.puml`](diagrams/dsd-reject-order.puml) | [`.png`](diagrams/dsd-reject-order.png) |
-| **Restaurant Owner** | `UC10` Process Order | `markOrderReady` | [`dsd-mark-order-ready.puml`](diagrams/dsd-mark-order-ready.puml) | [`.png`](diagrams/dsd-mark-order-ready.png) |
-| **Restaurant Owner** | `UC9` Manage Menu | `addMenuItem`, `changeItemPrice`, `setItemAvailability` | [`dsd-manage-menu.puml`](diagrams/dsd-manage-menu.puml) | [`.png`](diagrams/dsd-manage-menu.png) |
-| **Courier** | `UC11`, `UC13` Auth & Job | `loginCourier`, `getAssignedOrder` | [`dsd-login-courier.puml`](diagrams/dsd-login-courier.puml) | [`.png`](diagrams/dsd-login-courier.png) |
-| **Courier** | `UC12` Availability | `setAvailability` (`online`, `offline`) | [`dsd-courier-status.puml`](diagrams/dsd-courier-status.puml) | [`.png`](diagrams/dsd-courier-status.png) |
-| **Courier** | `UC13` Deliver Order | `pickUpOrder`, `deliverOrder` | [`dsd-deliver-order.puml`](diagrams/dsd-deliver-order.puml) | [`.png`](diagrams/dsd-deliver-order.png) |
-| **DAL & Startup** | `F17`, `BR-18`, `--time` | `App.main` composition root wiring & state restore | [`dsd-dal-startup-restore.puml`](diagrams/dsd-dal-startup-restore.puml) | [`.png`](diagrams/dsd-dal-startup-restore.png) |
-| **DAL & Startup** | `F17`, `BR-18` | `JsonOrderRepository.save` & `load` field-by-field mapping | [`dsd-dal-order-persistence.puml`](diagrams/dsd-dal-order-persistence.puml) | [`.png`](diagrams/dsd-dal-order-persistence.png) |
+---
+
+## 3. D4 — Design Class Diagrams (Python 3.12+ Types, Per Service)
+
+| Service / Slice | Owner | PlantUML Source | Status |
+|---|---|---|---|
+| **Catalog Service (`8001`)** — full Python DCD | Mustafa Örnek | `diagrams/i3-dcd-catalog.puml` | Phase 1 PR (Mustafa) |
+| **Ordering Service (`8002`)** — Domain & Gateways DCD | Necip Toksöz | `diagrams/i3-dcd-ordering-domain.puml` | Phase 1 PR (Necip) |
+| **Ordering Service (`8002`)** — SQLite DAL, API & Wiring DCD | Furkan Ali Çetin | [`diagrams/i3-dcd-ordering-dal-api.puml`](diagrams/i3-dcd-ordering-dal-api.puml) | Ready |
+| **Delivery Service (`8003`)** — full Python DCD | Semih | `diagrams/i3-dcd-delivery.puml` | Phase 1 PR (Semih) |
+| **Order State Machine** — updated for microservices | Necip Toksöz | `diagrams/i3-state-order.puml` | Phase 1 PR (Necip) |
+
+---
+
+## 4. D5 — Cross-Service & Failure Design Sequence Diagrams (DSD)
+
+| Flow | Owner | PlantUML Source | Status |
+|---|---|---|---|
+| **Place Order** (`Client → Ordering → Catalog`) | Necip Toksöz | `diagrams/i3-dsd-place-order.puml` | Phase 1 PR (Necip) |
+| **Accept Order + Courier Assignment** (`Client → Ordering → Delivery`) | Necip Toksöz | `diagrams/i3-dsd-accept-order.puml` | Phase 1 PR (Necip) |
+| **Pick Up & Deliver** (`Client → Delivery → Ordering`) | Semih | `diagrams/i3-dsd-deliver-order.puml` | Phase 1 PR (Semih) |
+| **Service-Down Failure** (Delivery stopped during `acceptOrder` → `503`, no half-save) | Semih | `diagrams/i3-dsd-failure-delivery-down.puml` | Phase 1 PR (Semih) |

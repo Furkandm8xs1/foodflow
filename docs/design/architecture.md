@@ -1,31 +1,49 @@
-# Three-Tier Architecture Rationale (D6)
+# Microservices & Three-Tier Package Architecture Rationale (D2 / Package Diagram)
 
-*Reference diagram: [`diagrams/package-diagram.puml`](diagrams/package-diagram.puml)*
+> **Change Log (Iteration 2 → Iteration 3):**
+> - **2026-12-26 (Furkan Ali Çetin):** Updated the Iteration 2 single-process Java three-tier architecture (`foodflow.ui`, `foodflow.domain`, `foodflow.dal`) to the Iteration 3 Python 3.12+ microservices architecture (**Catalog `8001`**, **Ordering `8002`**, **Delivery `8003`**, and HTTP **Console Client**). Preserved the strict three-tier structure (`api → domain ← dal`) *inside every service*, replaced `ConsoleUI` direct controller calls with REST calls (`httpx`), introduced domain-owned `Protocol` gateways (`CatalogGateway`, `DeliveryGateway`, `OrderingGateway`) for cross-service SOLID DIP, and replaced JSON state files with isolated per-service `sqlite3` databases (`catalog.db`, `ordering.db`, `delivery.db`) orchestrated via Docker Compose and `run.sh`.
 
-## 1. Tier Responsibilities
+*Reference diagrams: [`diagrams/package-diagram.puml`](diagrams/package-diagram.puml) · [`diagrams/i3-component-diagram.puml`](diagrams/i3-component-diagram.puml)*  
+*Service boundary & cohesion rationale: [`i3-service-decomposition.md`](i3-service-decomposition.md)*
 
-FoodFlow Iteration 2 enforces a strict **three-tier architecture** (`foodflow.ui`, `foodflow.domain`, `foodflow.dal`). Every class has a single responsibility (**SOLID — SRP**) and uses plain, readable Java without reflection dumps, ORM frameworks, or train-wreck call chains.
+---
 
-- **UI Tier (`foodflow.ui` & `foodflow.App`):** Owns console input/output (`ConsoleUI`), command tokenization (`Command`, `InvalidInputException`), output formatting (`ConsoleFormatter`), graceful error presentation (`BR-9`), and the `foodflow.App` composition root (`main`). `ConsoleUI` contains **no business rules**, **no JSON/file logic**, and **never calls the DAL directly**.
-- **Domain Tier (`foodflow.domain`):** Owns all conceptual entities from the Domain Model (`Customer`, `DeliveryAddress`, `Order`, `OrderStatus`, `OrderNumberGenerator` in `foodflow.domain`; `PlatformParticipant`, `Courier`, `Restaurant`, `OpeningHours`, `MenuItem`, `District`, `DistrictDistance`, `Cart`, `CartLine`, `OrderLine` in `foodflow.domain.model`) and enforces all business rules (`BR-1`–`BR-17`). Three thin **GRASP Controllers** (`CustomerController`, `OwnerController`, `CourierController`) receive system events from `ConsoleUI`, while cross-entity logic lives in focused domain services (`CourierDispatcher` for `BR-15`, `DeliveryFeeCalculator` for `BR-12`, `OrderNumberGenerator` for `BR-6`). The domain contains **no `System.out`, `Scanner`, `java.io`, `java.sql`, Gson, file paths, or real system clock calls** (`java.time.Clock` is injected).
-- **Data Access Layer (`foodflow.dal`):** Implements persistence (`BR-18`) and operation/refusal logging (`F18`). Concrete classes (`JsonCustomerRepository`, `JsonRestaurantRepository`, `JsonOrderRepository`, `JsonCourierRepository`, `JsonDistrictRepository`, `FileAuditLogger`) read the immutable reference files (`data/restaurants.json`, `data/districts.json`, `data/couriers.json`) without modifying them, and persist mutable runtime state (customers, orders and the FIFO waiting-order queue, menu edits, courier online states/districts/jobs) under `data/state/` using explicit field-by-field mapping (no ORM, no `gson.toJson(domainObject)`). Corrupted state files throw `DataAccessException` and abort start-up before partial data is loaded (`BR-18`). Inside the DAL, responsibilities are split once more (**SRP**): `JsonFileStore` is the only class that touches files (UTF-8 read, atomic write), one mapper per aggregate (`CustomerJsonMapper`, `RestaurantJsonMapper`, `OrderJsonMapper`, `CourierJsonMapper`, `DistrictJsonMapper`) translates fields, and `JsonFieldReader` detects missing or wrongly typed fields. The DAL contains **no business rules** and **no console I/O**. Details, state-file formats and DAL decisions: [`dal-design.md`](dal-design.md).
+## 1. Two-Level Architectural Structure
 
-## 2. Repository Interfaces & SOLID Principles (DIP, ISP, SRP, LSP)
+FoodFlow Iteration 3 combines **macro-level service decomposition** (three independent FastAPI processes plus a console client) with **micro-level three-tier layering** inside every service:
 
-Narrow, per-aggregate repository interfaces (`CustomerRepository`, `RestaurantRepository`, `OrderRepository`, `CourierRepository`, `DistrictRepository`) and `AuditLogger` live in **`foodflow.domain`**, while their concrete JSON classes live in **`foodflow.dal`** (**Interface Segregation — ISP** and **Dependency Inversion — DIP**):
+### 1.1 Macro Level — Four Processes
+- **Catalog (`services/catalog`, port `8001`):** Owns restaurants, opening hours (`BR-10`), owner PINs, and live menu items (`F8`, `BR-17`). Leaf service with zero outbound HTTP calls.
+- **Ordering (`services/ordering`, port `8002`):** Owns customers, carts, placed orders, immutable order-line snapshots (`BR-7`, `BR-17`), distance delivery fees (`BR-12`), and the `OrderStatus` state machine (`BR-13`, `BR-14`). Calls Catalog and Delivery synchronously via `httpx`.
+- **Delivery (`services/delivery`, port `8003`):** Owns couriers, online/offline status, single active job enforcement (`BR-16`), nearest-courier dispatch and FIFO waiting queue (`BR-15`), and its own copy of district distances. Calls Ordering synchronously via `httpx`.
+- **Console Client (`client/`):** Stateless CLI process holding only ephemeral active session state (role + logged-in ID). Contains **zero business rules** and **zero persistent storage**; sends HTTP requests to the appropriate service and prints formatted output or friendly `400/404/409/503` error messages (`BR-9`).
+
+### 1.2 Micro Level — Three Tiers Inside Every Service
+Every service enforces **`api → domain ← dal`** with strict module boundaries:
+
+- **API Tier (`services/<name>/api/`):** Thin FastAPI routers (`routes.py`) and Pydantic request/response DTOs (`schemas.py`). Translates `camelCase` JSON payloads to domain inputs, calls a single domain service method, maps domain/gateway exceptions to HTTP status codes (`400`, `404`, `409`, `503`), and writes request/refusal logs (`logging`). **Zero business rules and zero SQL.**
+- **Domain Tier (`services/<name>/domain/`):** Pure Python 3.12+ classes (`@dataclass(frozen=True)` value objects, `Enum` statuses, `@property` accessors, full type hints) implementing all business rules (`BR-1..BR-17`). Imports **no FastAPI, no Pydantic, no `sqlite3`, and no `httpx`**. Defines `typing.Protocol` interfaces (`ports.py`) for both its own repositories and any remote service gateways it calls.
+- **DAL & Gateway Tier (`services/<name>/dal/`):** Concrete `sqlite3` repositories using hand-written parameterised SQL (no ORM, no `pickle`, no `__dict__` dumps) plus concrete `httpx` gateway clients with explicit timeouts. Each service writes exclusively to its own SQLite file (`catalog.db`, `ordering.db`, `delivery.db`) and never reads another service's database.
+
+---
+
+## 2. Dependency Inversion & SOLID Principles Across Services
 
 ```text
-foodflow.ui  ──▶  foodflow.domain  ◀──  foodflow.dal
+client (httpx) ──▶ api (FastAPI/Pydantic) ──▶ domain (Pure Python + Protocols) ◀── dal (sqlite3 + httpx gateways)
 ```
 
-1. **Protected Variations & Replaceable Storage (DIP):** `domain` never imports `dal` or Gson; switching from JSON files to SQLite/PostgreSQL JDBC requires only new `dal` implementations. Later porting of the domain core to Python in Iteration 4 is likewise cleanly isolated from I/O.
-2. **Deterministic Unit Testing:** Controllers and domain services are tested with lightweight in-memory fake repositories and `Clock.fixed(...)`, never touching real state files or the real wall clock.
-3. **Behavioral Consistency (LSP):** `Courier` specializes `PlatformParticipant` consistently while `Restaurant` directly encapsulates `ownerPin` verification (`verifyOwnerPin`), avoiding an artificial single-field owner wrapper class.
+1. **SOLID — Dependency Inversion (DIP) & Interface Segregation (ISP):** Each service's `domain/ports.py` declares narrow `Protocol` interfaces (`RestaurantRepository`, `OrderRepository`, `CatalogGateway`, `DeliveryGateway`, `OrderingGateway`, `Clock`). Concrete `sqlite3` repositories and `httpx` gateways in `dal/` implement these protocols structurally. Domain tests run at full speed with in-memory fake repositories, fake gateways, and a `FixedClock` — zero HTTP servers, zero disk I/O, and zero wall-clock nondeterminism.
+2. **SOLID — Single Responsibility (SRP) & GRASP — Information Expert:** Every business rule `BR-1..BR-18` lives in exactly one service and one domain class inside that service (`OpeningHours`/`Restaurant` in Catalog for `BR-10`; `Order` in Ordering for `BR-13/14`; `CourierDispatcher`/`Courier` in Delivery for `BR-15/16`). When another service needs that rule, it calls the owning service's API rather than duplicating logic.
+3. **GRASP — Protected Variations:** Transport details (URLs, JSON casing, HTTP timeouts, GET retry policy) are hidden behind gateway `Protocol`s, and storage details (SQLite DDL, row-to-domain mapping) are hidden behind repository `Protocol`s.
 
-## 3. Object Creation and Wiring (Composition Root)
+---
 
-All collaborators are passed through constructors (**Dependency Injection**) and wired in one place — **`foodflow.App.main` (Composition Root)**:
-1. Creates the `java.time.Clock` (system clock by default, or offset to start at `--time=YYYY-MM-DDTHH:mm`).
-2. Creates the `dal` repositories and `FileAuditLogger(logFile, clock)`, calls `load()` on every repository in the order districts → restaurants → couriers → customers → orders (orders link to customers), which validates the reference files plus the `data/state/` files (`BR-18`) before any controller exists, and seeds `OrderNumberGenerator` from `orderRepository.maxOrderNumber() + 1` (or `1001` when no orders exist) so order numbers remain strictly increasing across restarts (`BR-6`, `BR-18`).
-3. Creates `DeliveryFeeCalculator`, `CourierDispatcher`, and the three controllers (`CustomerController`, `OwnerController`, `CourierController`), injecting their repositories, services, and `Clock`.
-4. Creates and runs `ConsoleUI` with the three controllers, keeping the entire application free of static mutable state.
+## 3. Composition Root & Startup Wiring (`services/<name>/main.py`)
+
+Each service has its own composition root `create_app()` inside `services/<name>/main.py` with zero global mutable domain state:
+1. Reads environment variables (`FOODFLOW_TIME`, `DB_PATH`, `LOG_PATH`, `SEED_DATA_DIR`, downstream `*_URL`, `HTTP_TIMEOUT_SECONDS`).
+2. Configures the service's dedicated file logger (`logs/<service>.log`).
+3. Builds the `Clock` (anchored to `FOODFLOW_TIME` when set, otherwise system clock).
+4. Initializes the service's private `sqlite3` schema (`CREATE TABLE IF NOT EXISTS ...`) and seeds reference rows from read-only `data/*.json` **only when empty** (`BR-18`).
+5. Instantiates concrete repositories and `httpx` gateways, injects them into the domain service (`CatalogService`, `OrderingService`, `DeliveryService`), and mounts the FastAPI router with centralized exception-to-HTTP mapping.

@@ -3,127 +3,124 @@ skinparam packageStyle rectangle
 skinparam linetype ortho
 skinparam shadowing false
 skinparam defaultFontName Arial
-skinparam defaultFontSize 14
+skinparam defaultFontSize 13
 set separator none
 
-title FoodFlow Iteration 2 — Three-Tier Package Architecture (D6)
+title FoodFlow Iteration 3 — Python Microservices Package & Three-Tier Architecture (Updated Package Diagram)
 
-package "foodflow (Composition Root)" as Root {
-    class "App" as App <<Composition Root>>
+package "client (Console Client)" as ClientPkg #EEF5FF {
+    class "cli" as ClientCLI
+    class "api_client (httpx)" as ClientHTTP
+    ClientCLI ..> ClientHTTP : invokes REST calls
 }
 
-package "foodflow.ui" as UI {
-    class "ConsoleUI"
-    enum "ActiveRole"
-    class "Command"
-    class "ConsoleFormatter"
-    class "InvalidInputException"
+package "services.catalog (Port 8001)" as CatalogPkg #F4FBF4 {
+    package "catalog.main" as CatRoot {
+        class "create_app" as CatApp <<Composition Root>>
+    }
+    package "catalog.api" as CatAPI {
+        class "routes (FastAPI)" as CatRoutes
+        class "schemas (Pydantic)" as CatSchemas
+    }
+    package "catalog.domain" as CatDom {
+        class "CatalogService"
+        class "Restaurant / OpeningHours / MenuItem" as CatModels
+        interface "RestaurantRepository" as CatRepoPort <<Protocol>>
+        interface "Clock" as CatClockPort <<Protocol>>
+    }
+    package "catalog.dal" as CatDAL {
+        class "CatalogDatabase (sqlite3)" as CatDBHelper
+        class "SqliteRestaurantRepository"
+    }
+
+    CatRoutes ..> CatSchemas : DTO mapping
+    CatRoutes ..> CatalogService : delegates
+    CatalogService ..> CatModels : enforces BR-10, F8, BR-17
+    CatalogService ..> CatRepoPort : depends on (DIP)
+    CatalogService ..> CatClockPort : depends on (DIP)
+    CatDAL ..|> CatRepoPort : implements
+    CatApp ..> CatRoutes
+    CatApp ..> CatDAL
 }
 
-package "foodflow.domain" as Domain {
-    package "core (foodflow.domain)" as Core {
-        class "Customer"
-        class "CustomerRegistry"
-        class "DeliveryAddress"
-        class "Order"
-        enum "OrderStatus"
-        class "OrderNumberGenerator"
-        class "Texts"
+package "services.ordering (Port 8002)" as OrderingPkg #FFF9EC {
+    package "ordering.main" as OrdRoot {
+        class "create_app" as OrdApp <<Composition Root>>
     }
-
-    package "controllers" as Ctrl {
-        class "CustomerController"
-        class "OwnerController"
-        class "CourierController"
-        class "CartSummary" <<record>>
-        class "RestaurantSummary" <<record>>
+    package "ordering.api" as OrdAPI {
+        class "routes (FastAPI)" as OrdRoutes
+        class "schemas (Pydantic)" as OrdSchemas
     }
-
-    package "model" as Model {
-        abstract class "PlatformParticipant"
-        class "Courier"
-        class "Restaurant"
-        class "OpeningHours"
-        class "MenuItem"
-        class "District"
-        class "DistrictDistance"
-        class "Cart"
-        class "CartLine"
-        class "OrderLine"
-    }
-
-    package "services" as Svc {
-        class "CourierDispatcher"
+    package "ordering.domain" as OrdDom {
+        class "OrderingService"
+        class "Customer / Cart / Order / OrderStatus" as OrdModels
         class "DeliveryFeeCalculator"
+        interface "Repositories (Customer/Cart/Order/District)" as OrdRepoPorts <<Protocol>>
+        interface "CatalogGateway / DeliveryGateway" as OrdGwPorts <<Protocol>>
+        interface "Clock" as OrdClockPort <<Protocol>>
+    }
+    package "ordering.dal" as OrdDAL {
+        class "OrderingDatabase & SqliteRepositories (sqlite3)" as OrdRepos
+        class "HttpxCatalogGateway / HttpxDeliveryGateway" as OrdGWs
     }
 
-    package "repositories" as Repo {
-        interface "CustomerRepository"
-        interface "RestaurantRepository"
-        interface "OrderRepository"
-        interface "CourierRepository"
-        interface "DistrictRepository"
-        interface "AuditLogger"
+    OrdRoutes ..> OrdSchemas : DTO mapping
+    OrdRoutes ..> OrderingService : delegates
+    OrderingService ..> OrdModels : enforces BR-1..14, BR-17
+    OrderingService ..> DeliveryFeeCalculator : BR-12
+    OrderingService ..> OrdRepoPorts : depends on (DIP)
+    OrderingService ..> OrdGwPorts : depends on (DIP)
+    OrderingService ..> OrdClockPort : depends on (DIP)
+    OrdRepos ..|> OrdRepoPorts : implements
+    OrdGWs ..|> OrdGwPorts : implements
+    OrdApp ..> OrdRoutes
+    OrdApp ..> OrdDAL
+}
+
+package "services.delivery (Port 8003)" as DeliveryPkg #F8F3FF {
+    package "delivery.main" as DelRoot {
+        class "create_app" as DelApp <<Composition Root>>
     }
+    package "delivery.api" as DelAPI {
+        class "routes (FastAPI)" as DelRoutes
+        class "schemas (Pydantic)" as DelSchemas
+    }
+    package "delivery.domain" as DelDom {
+        class "DeliveryService"
+        class "Courier / DeliveryJob / CourierDispatcher" as DelModels
+        interface "Repositories (Courier/WaitingQueue/District)" as DelRepoPorts <<Protocol>>
+        interface "OrderingGateway" as DelGwPort <<Protocol>>
+        interface "Clock" as DelClockPort <<Protocol>>
+    }
+    package "delivery.dal" as DelDAL {
+        class "DeliveryDatabase & SqliteRepositories (sqlite3)" as DelRepos
+        class "HttpxOrderingGateway" as DelGW
+    }
+
+    DelRoutes ..> DelSchemas : DTO mapping
+    DelRoutes ..> DeliveryService : delegates
+    DeliveryService ..> DelModels : enforces BR-15, BR-16
+    DeliveryService ..> DelRepoPorts : depends on (DIP)
+    DeliveryService ..> DelGwPort : depends on (DIP)
+    DeliveryService ..> DelClockPort : depends on (DIP)
+    DelRepos ..|> DelRepoPorts : implements
+    DelGW ..|> DelGwPort : implements
+    DelApp ..> DelRoutes
+    DelApp ..> DelDAL
 }
 
-package "foodflow.dal" as DAL {
-    class "JsonCustomerRepository"
-    class "JsonRestaurantRepository"
-    class "JsonOrderRepository"
-    class "JsonCourierRepository"
-    class "JsonDistrictRepository"
-    class "CustomerJsonMapper"
-    class "RestaurantJsonMapper"
-    class "OrderJsonMapper"
-    class "CourierJsonMapper"
-    class "DistrictJsonMapper"
-    class "JsonFileStore"
-    class "JsonFieldReader"
-    class "FileAuditLogger"
-    class "DataAccessException"
-}
+' Cross-process HTTP/REST communication (no cross-service Python imports)
+ClientHTTP ..> CatRoutes : HTTP :8001
+ClientHTTP ..> OrdRoutes : HTTP :8002
+ClientHTTP ..> DelRoutes : HTTP :8003
+OrdGWs ..> CatRoutes : HTTP :8001 (BR-10, BR-17)
+OrdGWs ..> DelRoutes : HTTP :8003 (BR-15)
+DelGW ..> OrdRoutes : HTTP :8002 (BR-14, BR-15)
 
-' Tier dependencies: ui -> domain <- dal (Dependency Inversion Principle)
-ConsoleUI ..> Ctrl : invokes system operations
-ConsoleUI ..> Core : formats Customer & Order
-ConsoleUI ..> Model : formats catalog & courier results
-Ctrl ..> Core : delegates Customer & Order rules
-Ctrl ..> Model : delegates Cart, Restaurant & Courier rules
-Ctrl ..> Svc : delegates fee & dispatch policies
-Ctrl ..> Repo : persists & logs via interfaces
-Svc ..> Core
-Svc ..> Model
-Svc ..> Repo
-DAL ..|> Repo : implements (SOLID DIP)
-DAL ..> Core : maps Customer & Order fields
-DAL ..> Model : maps Restaurant, Courier & District fields
-
-' Composition root wires all three tiers once at start-up
-App ..> ConsoleUI : creates & starts
-App ..> Ctrl : wires with repositories & Clock
-App ..> Svc : wires domain services
-App ..> DAL : instantiates concrete repositories
-
-note bottom of Repo
-  **SOLID — DIP & ISP:**
-  Domain owns narrow, per-aggregate repository
-  interfaces (ISP). DAL depends on Domain (DIP).
-  ConsoleUI never calls DAL directly.
-end note
-
-note bottom of Model
-  **SOLID — SRP & LSP:**
-  Each rule BR-1..BR-17 has one home class (SRP).
-  Courier specializes PlatformParticipant (LSP);
-  Restaurant owns ownerPin verification.
-end note
-
-note right of App
-  **Composition Root (foodflow.App):**
-  Only class allowed to reference DAL classes
-  to wire repositories, java.time.Clock (--time),
-  controllers, and ConsoleUI via constructors.
-  Zero static mutable state.
+note bottom of OrderingPkg
+  **Change Log (I2 -> I3):**
+  - Monolithic foodflow.{ui,domain,dal} split into 3 isolated FastAPI services + HTTP client.
+  - Each service keeps strict 3-tier api -> domain <- dal (SOLID DIP via typing.Protocol).
+  - Zero cross-service Python imports and zero shared SQLite databases.
 end note
 @enduml
