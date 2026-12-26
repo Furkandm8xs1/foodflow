@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "foodflow"
+version = "3.0.0"
+description = "FoodFlow Iteration 3 — Python 3.12+ Microservices (Catalog, Ordering, Delivery) and HTTP Console Client"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn[standard]>=0.30.0,<1.0.0",
+    "httpx>=0.27.0,<1.0.0",
+    "pydantic>=2.9.0,<3.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0,<9.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["services*", "client*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = [
+    "services/catalog/tests",
+    "services/ordering/tests",
+    "services/delivery/tests",
+    "client/tests",
+    "tests",
+]
+addopts = "-ra -q"

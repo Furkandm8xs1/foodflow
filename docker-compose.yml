@@ -1,18 +1,77 @@
 services:
-  # Interactive console application:  docker compose run --rm foodflow
-  foodflow:
-    build: .
-    image: foodflow:latest
-    stdin_open: true
-    tty: true
-    volumes:
-      - ./data:/app/data:ro
-
-  # Unit tests only:  docker compose run --rm test
-  test:
+  catalog:
     build:
       context: .
-      target: build
-    command: ["mvn", "-B", "test"]
-    profiles: ["test"]
+      dockerfile: services/catalog/Dockerfile
+    container_name: foodflow-catalog
+    ports:
+      - "8001:8001"
+    environment:
+      FOODFLOW_TIME: ${FOODFLOW_TIME:-}
+      SEED_DATA_DIR: /app/data
+      DB_PATH: /data/catalog.db
+      LOG_PATH: /logs/catalog.log
+    volumes:
+      - ./data:/app/data:ro
+      - ./runtime/catalog:/data
+      - ./logs:/logs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
 
+  delivery:
+    build:
+      context: .
+      dockerfile: services/delivery/Dockerfile
+    container_name: foodflow-delivery
+    ports:
+      - "8003:8003"
+    environment:
+      FOODFLOW_TIME: ${FOODFLOW_TIME:-}
+      SEED_DATA_DIR: /app/data
+      DB_PATH: /data/delivery.db
+      LOG_PATH: /logs/delivery.log
+      ORDERING_URL: http://ordering:8002
+      HTTP_TIMEOUT_SECONDS: ${HTTP_TIMEOUT_SECONDS:-3.0}
+    volumes:
+      - ./data:/app/data:ro
+      - ./runtime/delivery:/data
+      - ./logs:/logs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+
+  ordering:
+    build:
+      context: .
+      dockerfile: services/ordering/Dockerfile
+    container_name: foodflow-ordering
+    ports:
+      - "8002:8002"
+    environment:
+      FOODFLOW_TIME: ${FOODFLOW_TIME:-}
+      SEED_DATA_DIR: /app/data
+      DB_PATH: /data/ordering.db
+      LOG_PATH: /logs/ordering.log
+      CATALOG_URL: http://catalog:8001
+      DELIVERY_URL: http://delivery:8003
+      HTTP_TIMEOUT_SECONDS: ${HTTP_TIMEOUT_SECONDS:-3.0}
+    volumes:
+      - ./data:/app/data:ro
+      - ./runtime/ordering:/data
+      - ./logs:/logs
+    depends_on:
+      catalog:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
