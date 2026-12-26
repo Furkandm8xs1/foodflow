@@ -1,0 +1,242 @@
+@startuml i3-dcd-catalog
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam packageStyle rectangle
+skinparam nodesep 35
+skinparam ranksep 45
+set separator none
+
+title FoodFlow Iteration 3 — Catalog Service (Port 8001) Design Class Diagram (D4 — Python 3.12+)
+
+package "services.catalog.domain.ports" {
+    interface Clock <<interface>> {
+        + now() : datetime
+    }
+
+    interface RestaurantRepository <<interface>> {
+        + list_all() : list[Restaurant]
+        + find_by_id(restaurant_id : str) : Restaurant | None
+        + find_by_item_id(item_id : str) : tuple[Restaurant, MenuItem] | None
+        + save_menu_item(restaurant_id : str, item : MenuItem) : None
+    }
+}
+
+package "services.catalog.domain.errors" {
+    class DomainError {
+        + message : str
+        + code : str
+        + __init__(message : str, code : str | None = None) : None
+    }
+    class ValidationError
+    class NotFoundError
+    class ConflictError
+
+    DomainError <|-- ValidationError
+    DomainError <|-- NotFoundError
+    DomainError <|-- ConflictError
+}
+
+package "services.catalog.domain.models" {
+    enum DayOfWeek <<enumeration>> {
+        MONDAY
+        TUESDAY
+        WEDNESDAY
+        THURSDAY
+        FRIDAY
+        SATURDAY
+        SUNDAY
+        + {static} from_datetime(moment : datetime) : DayOfWeek
+        + previous_day() : DayOfWeek
+    }
+
+    class Money <<frozen dataclass>> {
+        + amount : Decimal
+        + {static} of(value : Decimal | str | int | float) : Money
+        + {static} positive(value : Decimal | str | int | float, field_name : str) : Money
+        + {static} non_negative(value : Decimal | str | int | float, field_name : str) : Money
+        + format_decimal() : str
+    }
+
+    class OpeningHours <<frozen dataclass>> {
+        + day_of_week : DayOfWeek
+        + open_time : time
+        + close_time : time
+        + {static} parse(day_name : str, interval : str) : OpeningHours
+        + is_overnight : bool <<property>>
+        + is_open_on_same_day(query_time : time) : bool
+        + is_open_carry_over_next_day(query_time : time) : bool
+        + format_interval() : str
+    }
+
+    class MenuItem {
+        - _id : str
+        - _name : str
+        - _category : str
+        - _price : Money
+        - _available : bool
+        + __init__(item_id : str, name : str, category : str, price : Money, available : bool = True) : None
+        + id : str <<property>>
+        + name : str <<property>>
+        + category : str <<property>>
+        + price : Money <<property>>
+        + available : bool <<property>>
+        + change_price(new_price : Money) : None
+        + set_available(available : bool) : None
+    }
+
+    class Restaurant {
+        - _id : str
+        - _name : str
+        - _cuisine : str
+        - _district : str
+        - _minimum_basket : Money
+        - _owner_pin : str
+        - _opening_hours : dict[DayOfWeek, OpeningHours]
+        - _menu : list[MenuItem]
+        + __init__(restaurant_id : str, name : str, cuisine : str, district : str, minimum_basket : Money, owner_pin : str, opening_hours : dict[DayOfWeek, OpeningHours], menu : list[MenuItem]) : None
+        + id : str <<property>>
+        + name : str <<property>>
+        + cuisine : str <<property>>
+        + district : str <<property>>
+        + minimum_basket : Money <<property>>
+        + owner_pin : str <<property>>
+        + opening_hours : dict[DayOfWeek, OpeningHours] <<property>>
+        + menu : list[MenuItem] <<property>>
+        + verify_owner_pin(pin : str) : bool
+        + is_open_at(moment : datetime) : bool
+        + matches_filter(cuisine : str | None, district : str | None) : bool
+        + find_item(item_id : str) : MenuItem | None
+        + add_menu_item(name : str, category : str, price : Money) : MenuItem
+        + update_menu_item(item_id : str, price : Money | None, available : bool | None) : MenuItem
+    }
+}
+
+package "services.catalog.domain.service" {
+    class CatalogService <<Controller>> {
+        - _repo : RestaurantRepository
+        - _clock : Clock
+        + __init__(repo : RestaurantRepository, clock : Clock) : None
+        + current_time() : datetime
+        + list_restaurants(cuisine : str | None = None, district : str | None = None) : list[tuple[Restaurant, bool]]
+        + get_restaurant(restaurant_id : str) : tuple[Restaurant, bool]
+        + is_restaurant_open(restaurant_id : str, at : datetime | None = None) : tuple[Restaurant, bool, datetime]
+        + get_item_with_restaurant(item_id : str) : tuple[Restaurant, MenuItem, bool]
+        + authenticate_owner(restaurant_id : str, pin : str) : Restaurant
+        + add_menu_item(restaurant_id : str, name : str, category : str, price_value : Decimal | str) : MenuItem
+        + update_menu_item(restaurant_id : str, item_id : str, price_value : Decimal | str | None, available : bool | None) : MenuItem
+    }
+}
+
+package "services.catalog.dal" {
+    class CatalogDatabase <<Pure Fabrication>> {
+        - _db_path : Path
+        - _seed_restaurants_path : Path
+        + __init__(db_path : Path, seed_restaurants_path : Path) : None
+        + connect() : sqlite3.Connection
+        + initialize() : None
+        - _create_schema(conn : sqlite3.Connection) : None
+        - _seed_restaurants_if_empty(conn : sqlite3.Connection) : None
+    }
+
+    class SqliteRestaurantRepository {
+        - _db : CatalogDatabase
+        + __init__(db : CatalogDatabase) : None
+        + list_all() : list[Restaurant]
+        + find_by_id(restaurant_id : str) : Restaurant | None
+        + find_by_item_id(item_id : str) : tuple[Restaurant, MenuItem] | None
+        + save_menu_item(restaurant_id : str, item : MenuItem) : None
+        - _load_restaurant(conn : sqlite3.Connection, row : sqlite3.Row) : Restaurant
+    }
+
+    class DataAccessError
+}
+
+package "services.catalog.api" {
+    class CatalogRouter <<FastAPI Router>> {
+        - _service : CatalogService
+        - _logger : logging.Logger
+        + health() : HealthResponse
+        + list_restaurants(cuisine : str | None, district : str | None) : list[RestaurantSummaryResponse]
+        + get_restaurant(restaurant_id : str) : RestaurantDetailResponse
+        + get_menu(restaurant_id : str) : RestaurantMenuResponse
+        + check_open(restaurant_id : str, at : str | None) : RestaurantOpenResponse
+        + get_item(item_id : str) : ItemWithRestaurantResponse
+        + login_owner(body : OwnerLoginRequest) : OwnerLoginResponse
+        + add_menu_item(restaurant_id : str, body : CreateMenuItemRequest) : MenuItemResponse
+        + update_menu_item(restaurant_id : str, item_id : str, body : UpdateMenuItemRequest) : MenuItemResponse
+    }
+
+    class ErrorMapper <<Pure Fabrication>> {
+        + map_domain_error(exc : DomainError) : JSONResponse
+    }
+}
+
+package "services.catalog.main" {
+    class OffsetClock {
+        - _offset : timedelta
+        + __init__(start_time : datetime | None = None) : None
+        + now() : datetime
+    }
+
+    class CatalogAppFactory <<Composition Root>> {
+        + create_app(db_path : Path | None, seed_data_dir : Path | None, log_path : Path | None, clock : Clock | None) : FastAPI
+    }
+}
+
+OpeningHours --> DayOfWeek : + day_of_week
+Restaurant --> OpeningHours : - _opening_hours
+Restaurant --> MenuItem : - _menu
+Restaurant --> Money : - _minimum_basket
+MenuItem --> Money : - _price
+
+CatalogService --> RestaurantRepository : - _repo (DIP)
+CatalogService --> Clock : - _clock (DIP)
+CatalogService ..> Restaurant : coordinates
+CatalogService ..> DomainError : <<raises>>
+
+RestaurantRepository <|.. SqliteRestaurantRepository
+Clock <|.. OffsetClock
+SqliteRestaurantRepository --> CatalogDatabase : - _db
+CatalogDatabase ..> DataAccessError : <<raises>>
+
+CatalogRouter --> CatalogService : - _service
+CatalogRouter ..> ErrorMapper : maps 400 / 404 / 409
+CatalogAppFactory ..> CatalogRouter : mounts
+CatalogAppFactory ..> CatalogDatabase : initializes
+CatalogAppFactory ..> OffsetClock : wires FOODFLOW_TIME
+
+note right of Restaurant
+  **GRASP — Information Expert & Creator; SOLID — SRP:**
+  Owns opening_hours, minimum_basket, owner_pin, and menu.
+  Evaluates BR-10 in is_open_at(moment) by checking today's
+  window plus yesterday's overnight carry-over (e.g. 11:00-02:00).
+  Creates sequential MenuItem IDs (R01-07) in add_menu_item (F8)
+  and governs the "live" side of BR-17 (price & availability).
+end note
+
+note bottom of OpeningHours
+  **Pythonic Value Objects (@dataclass(frozen=True)):**
+  Money enforces 2-decimal ROUND_HALF_UP precision and
+  strictly positive menu prices (BR-1). OpeningHours
+  encapsulates same-day and overnight intervals without
+  reading datetime.now() directly.
+end note
+
+note bottom of CatalogDatabase
+  **Hand-Written sqlite3 DAL (No ORM, BR-18):**
+  Owns catalog.db (restaurants, opening_hours, menu_items).
+  Uses parameterised SQL (? placeholders) and atomic commits.
+  Seeds from data/restaurants.json only when empty so owner
+  menu additions, price edits & availability survive restarts.
+end note
+
+note right of CatalogRouter
+  **Thin API Tier (SOLID SRP & DIP):**
+  Parses camelCase Pydantic DTOs, calls one CatalogService
+  method, logs every request and refusal to logs/catalog.log,
+  and maps DomainError subclasses to HTTP 400 / 404 / 409.
+  Zero business rules or SQL inside FastAPI routes.
+end note
+@enduml

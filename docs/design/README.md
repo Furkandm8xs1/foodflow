@@ -30,7 +30,7 @@
 
 | Service / Slice | Owner | PlantUML Source | Status |
 |---|---|---|---|
-| **Catalog Service (`8001`)** — full Python DCD | Mustafa Örnek | `diagrams/i3-dcd-catalog.puml` | Phase 1 PR (Mustafa) |
+| **Catalog Service (`8001`)** — full Python DCD ([`i3-dcd-catalog.md`](i3-dcd-catalog.md)) | Mustafa Örnek | [`diagrams/i3-dcd-catalog.puml`](diagrams/i3-dcd-catalog.puml) · [`diagrams/i3-dcd-catalog.png`](diagrams/i3-dcd-catalog.png) | Ready |
 | **Ordering Service (`8002`)** — Domain & Gateways DCD | Necip Toksöz | `diagrams/i3-dcd-ordering-domain.puml` | Phase 1 PR (Necip) |
 | **Ordering Service (`8002`)** — SQLite DAL, API & Wiring DCD | Furkan Ali Çetin | [`diagrams/i3-dcd-ordering-dal-api.puml`](diagrams/i3-dcd-ordering-dal-api.puml) | Ready |
 | **Delivery Service (`8003`)** — full Python DCD | Semih | `diagrams/i3-dcd-delivery.puml` | Phase 1 PR (Semih) |

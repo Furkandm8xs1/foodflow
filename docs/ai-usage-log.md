@@ -1,6 +1,17 @@
 # AI Usage Log — FoodFlow (Team 11)
 
-This log records how AI tools were used under team direction during **Iteration 2** and **Iteration 1**: which tool was used, what we asked it for, what we kept, and what we changed or rejected and why. Every design decision, diagram element, and line of Java code was reviewed, understood, and verified by the team.
+This log records how AI tools were used under team direction during **Iteration 3**, **Iteration 2**, and **Iteration 1**: which tool was used, what we asked it for, what we kept, and what we changed or rejected and why. Every design decision, service boundary, diagram element, and line of Python/Java code was reviewed, understood, and verified by the team.
+
+---
+
+## Part 0 — Iteration 3 AI Usage Log (Python Microservices)
+
+### Detailed Iteration 3 Entries
+
+#### 1. Phase 1 — Catalog Service (`8001`) Python DCD, API Validation & D1.3 Glossary Update (Gemini — Mustafa Örnek)
+- **Asked:** PlantUML syntax for representing Python 3.12+ types (`list[MenuItem]`, `dict[DayOfWeek, OpeningHours]`, `Restaurant | None`), `typing.Protocol` (`«interface»`), `@dataclass(frozen=True)`, and `@property` accessors in the Catalog Service Design Class Diagram (`i3-dcd-catalog.puml`), plus Markdown table formatting for updating the D1.3 Glossary with microservice ownership.
+- **Kept:** Multi-package PlantUML layout matching the team's `i3-dcd-ordering-dal-api.puml` convention, canonical JSON payload examples for `GET /items/{itemId}` and `GET /restaurants/{id}/menu`, and the 46-term Glossary table with an explicit `Owning Service` column.
+- **Changed / Rejected & Why:** Kept all domain rules (`BR-10` overnight `OpeningHours`, `F8` sequential item ID creation, live `BR-17` price/availability) inside plain Python domain classes (`Restaurant`, `OpeningHours`, `MenuItem`, `Money`) with zero FastAPI, Pydantic, or `sqlite3` imports. Rejected Java-style `get_*` / `set_*` methods in favor of `@property` and `@dataclass(frozen=True)`, and specified hand-written parameterised `sqlite3` in `CatalogDatabase` / `SqliteRestaurantRepository` (no ORM, no `__dict__` or Pydantic persistence).
 
 ---
 
