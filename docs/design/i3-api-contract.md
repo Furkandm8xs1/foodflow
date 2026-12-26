@@ -2,6 +2,7 @@
 
 > **Change Log (Iteration 2 → Iteration 3):**
 > - **2026-12-26 (Furkan Ali Çetin):** Created the frozen REST API contract for all three FoodFlow Iteration 3 microservices (**Catalog `8001`**, **Ordering `8002`**, **Delivery `8003`**), extending the brief's minimal endpoint list to cover every Iteration 2 feature (`F1–F18`) and business rule (`BR-1..BR-18`). Standardized JSON casing (`camelCase`), money format, HTTP status codes (`400/404/409/503`), error envelope, cross-service failure rules, and Console Client command mapping. Exported OpenAPI documents will be placed under `docs/design/openapi/` once FastAPI apps are wired in Phase 3.
+> - **2026-12-26 (Mustafa Örnek):** Validated all 9 Catalog Service (`8001`) endpoints against `F2–F4`, `F8`, `BR-1`, `BR-10`, `BR-17`, and `Ordering → Catalog` gateway requirements, and added canonical Catalog JSON payloads in Section 2.2.
 
 ---
 
@@ -41,6 +42,46 @@ Every service **must** adhere to these shared conventions so all 5 team members 
 | `PATCH` | `/restaurants/{id}/menu/{itemId}` | `{"price": "150.00"}` and/or `{"available": false}` (at least one required) | `200` `{"id": "R01-01", "name": "Lahmacun", "category": "Main", "price": "150.00", "available": true}` | `400` (price ≤ 0 or empty body), `404` | F8, BR-1, BR-17, BR-18 |
 
 > **Design Note:** `GET /items/{itemId}` allows `Ordering` (when handling `add R01-01 2`) to resolve the item's parent restaurant, live price, availability, minimum basket, and `open` flag in a single round-trip while still exposing `GET /restaurants/{id}/open?at=...` and `GET /restaurants/{id}/menu` as required by the brief.
+
+### 2.2 Canonical Catalog Payloads
+
+**`GET /items/R01-01` (`ItemWithRestaurantResponse` — consumed by `Ordering → Catalog`):**
+```json
+{
+  "restaurantId": "R01",
+  "restaurantName": "Kebapçı Mehmet",
+  "restaurantDistrict": "Kadıköy",
+  "minimumBasket": "150.00",
+  "open": true,
+  "item": {
+    "id": "R01-01",
+    "name": "Lahmacun",
+    "category": "Main",
+    "price": "150.00",
+    "available": true
+  }
+}
+```
+
+**`GET /restaurants/R01/menu` (`RestaurantMenuResponse`):**
+```json
+{
+  "restaurantId": "R01",
+  "restaurantName": "Kebapçı Mehmet",
+  "district": "Kadıköy",
+  "minimumBasket": "150.00",
+  "open": true,
+  "items": [
+    {
+      "id": "R01-01",
+      "name": "Lahmacun",
+      "category": "Main",
+      "price": "150.00",
+      "available": true
+    }
+  ]
+}
+```
 
 ---
 
