@@ -1,5 +1,6 @@
 @startuml ssd-process-order
 skinparam style strictuml
+title SSD 2 - Process Order (UC10: Accept / Reject / Ready) - Iteration 3
 actor "Restaurant Owner" as Owner
 participant ":System" as S
 
@@ -10,8 +11,8 @@ else invalid credentials [BR-9]
   S --> Owner : refusal message (logged)
 end
 
-Owner -> S : listRestaurantOrders()
-S --> Owner : incoming PLACED and open orders for this restaurant
+Owner -> S : listRestaurantOrders(status)
+S --> Owner : orders of this restaurant (e.g. PLACED)
 
 alt owner accepts a PLACED order [BR-13, BR-14]
   Owner -> S : acceptOrder(orderNumber, prepMinutes)
@@ -23,6 +24,8 @@ alt owner accepts a PLACED order [BR-13, BR-14]
     end
   else wrong restaurant / status != PLACED / prepMinutes outside 5..90
     S --> Owner : refusal message (order unchanged, logged)
+  else courier assignment cannot be reached (Delivery service down) [NFR]
+    S --> Owner : "service unavailable" message (order stays PLACED, nothing half-saved, logged)
   end
 
   Owner -> S : markOrderReady(orderNumber)
