@@ -1,0 +1,130 @@
+@startuml i3-dsd-ordering-accept-order
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow false
+skinparam noteFontSize 12
+skinparam maxMessageSize 400
+
+title FoodFlow Iteration 3 — Design Sequence Diagram (D5): Accept Order & Courier Assignment + Delivery Down 503 Failure (Ordering 8002 -> Delivery 8003)
+
+participant "client : ConsoleClient" as client
+participant "router : OrderingRouter" as router
+participant "mapper : ErrorMapper" as mapper
+participant "service : OrderingService" as service
+participant "orders : OrderRepository" as orders
+participant "order : Order" as ord
+participant "delivery : DeliveryGateway" as delivery
+participant "Delivery Service (8003)" as dsvc <<external service>>
+
+note over service
+  **Atomicity Rule (Validate -> Remote HTTP Call -> Local SQLite Commit):**
+  Ordering NEVER writes ACCEPTED to ordering.db before Delivery confirms POST /assignments.
+  If Delivery is down (Demo Step 6), ordering.db stays untouched with status = PLACED.
+end note
+
+== System Operation: Accept Order (F10, BR-13, BR-14, BR-15, BR-18) ==
+
+client -> router : POST /orders/{orderId}/accept {"prepMinutes": 20, "restaurantId": "R01"}
+activate router
+router -> service : accept_order(order_id : int, prep_minutes : int, restaurant_id : str | None) : Order
+activate service
+
+service -> orders : find_by_id(order_id : int) : Order | None
+activate orders
+orders --> service : order (or None)
+deactivate orders
+
+alt order is None
+    service --> router : raise NotFoundError("Order #1001 not found")
+    router -> mapper : map_domain_error(exc : NotFoundError) : JSONResponse
+    mapper --> router : 404 {"detail": "Order #1001 not found", "code": "NOT_FOUND"}
+    router --> client : 404 Not Found
+else order found
+    service -> ord : validate_accept(prep_minutes : int, restaurant_id : str | None) : None
+    activate ord
+    note right of ord
+      **GRASP Information Expert (BR-13, BR-14):**
+      Checks in memory only (no state mutation yet):
+      1. belongs_to_restaurant(restaurant_id) when supplied -> 400
+      2. status == PLACED -> else ConflictError (409)
+      3. 5 <= prep_minutes <= 90 -> else ValidationError (400)
+    end note
+
+    alt invalid restaurant / prep_minutes outside 5..90 / status != PLACED
+        ord --> service : raise ValidationError (400) / ConflictError (409)
+        deactivate ord
+        service --> router : propagate DomainError  (Delivery is NEVER called)
+        router -> mapper : map_domain_error(exc : DomainError) : JSONResponse
+        mapper --> router : 400 or 409 {"detail": "...", "code": "..."}
+        router --> client : 400 / 409 refusal (order stays unchanged, BR-9)
+    else local validation passed
+        ord --> service : None (still PLACED in memory & ordering.db)
+        deactivate ord
+
+        service -> delivery : request_assignment(order.id, order.restaurant_district, order.customer_district) : CourierAssignment
+        activate delivery
+        note right of delivery
+          **SOLID DIP & Anti-Corruption Layer:**
+          HttpxDeliveryGateway sends POST /assignments with
+          HTTP_TIMEOUT_SECONDS = 3.0 and NO blind retries
+          (non-idempotent write).
+        end note
+        delivery -> dsvc : POST /assignments {"orderId": 1001, "restaurantDistrict": "Kadıköy", "customerDistrict": "Kadıköy"}
+
+        alt Delivery answers 200 — free online courier found (nearest, tie -> lowest ID, BR-15)
+            dsvc --> delivery : 200 {"orderId": 1001, "courierId": "C01", "status": "ASSIGNED"}
+            create participant "assignment : CourierAssignment" as asgn1
+            delivery -> asgn1 : <<create>> CourierAssignment(1001, "C01", "ASSIGNED")
+            delivery --> service : assignment
+            deactivate delivery
+
+            service -> ord : accept(prep_minutes : int, assigned_courier_id = "C01") : None
+            note right of ord : Transitions status PLACED -> ACCEPTED, sets prep_minutes & assigned_courier_id.
+            service -> orders : save(order : Order) : None
+            note right of orders : Commits ACCEPTED + C01 to ordering.db (BR-18).
+            service --> router : order
+            router --> client : 200 OrderResponse (status ACCEPTED, assignedCourierId "C01")
+
+        else Delivery answers 200 — no free online courier (queued FIFO in delivery.db, BR-15)
+            dsvc --> delivery : 200 {"orderId": 1001, "courierId": null, "status": "WAITING"}
+            delivery --> service : CourierAssignment(1001, None, "WAITING")
+
+            service -> ord : accept(prep_minutes : int, assigned_courier_id = None) : None
+            service -> orders : save(order : Order) : None
+            note right of orders : Commits ACCEPTED (assigned_courier_id = NULL); updated later via POST /orders/{id}/assign-courier.
+            service --> router : order
+            router --> client : 200 OrderResponse (status ACCEPTED, assignedCourierId null)
+
+        else Delivery is STOPPED / unreachable / timeout / 5xx  [Demo Step 6 — Failure Handling]
+            delivery ->x dsvc : ConnectionError / TimeoutException (3.0s)
+            delivery --> service : raise ServiceUnavailableError("Delivery service is unavailable")
+
+            note right of service
+              **NO HALF-SAVE GUARANTEE:**
+              ord.accept() and orders.save() are NEVER reached.
+              The order remains PLACED in ordering.db; owner simply retries once Delivery is back.
+            end note
+
+            service --> router : propagate ServiceUnavailableError
+            router -> mapper : map_domain_error(exc : ServiceUnavailableError) : JSONResponse
+            mapper -> mapper : log.warning("refused POST /orders/1001/accept: Delivery service is unavailable")
+            mapper --> router : 503 {"detail": "Delivery service is unavailable. Order remains PLACED.", "code": "SERVICE_UNAVAILABLE"}
+            router --> client : 503 Service Unavailable
+            client -> client : print friendly refusal (BR-9, no stack trace)
+        end
+    end
+end
+
+deactivate service
+deactivate router
+
+note over client, dsvc
+  **GRASP / SOLID shown here:** Controller (OrderingService), Information Expert (Order),
+  Low Coupling + DIP (domain depends only on DeliveryGateway Protocol; tested with FakeDeliveryGateway),
+  Protected Variations (HttpxDeliveryGateway isolates httpx timeouts/transport errors from domain),
+  Pure Fabrication (ErrorMapper translates DomainError hierarchy to 400 / 404 / 409 / 503 and logs refusals).
+end note
+
+@enduml

@@ -1,0 +1,55 @@
+@startuml i3-order-state-machine
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam state {
+    BackgroundColor #F8FAFC
+    BorderColor #334155
+    ArrowColor #334155
+    FontColor #0F172A
+}
+
+title FoodFlow Iteration 3 — Order State Machine (Updated for Microservices: Ordering 8002 <-> Delivery 8003)
+
+[*] --> PLACED : POST /customers/{id}/orders\n[Catalog open (BR-10), items available (BR-17),\nsubtotal >= minBasket (BR-11), fee fixed (BR-12)]
+
+state PLACED : Entry: Order.place() snapshots OrderLines (BR-7)\nPersisted atomically in ordering.db + cart cleared (BR-18)
+
+PLACED --> ACCEPTED : POST /orders/{id}/accept {prepMinutes}\n[5 <= prepMinutes <= 90 (BR-13), owner matches,\nDelivery POST /assignments returns 200 (BR-15)]\n/ status=ACCEPTED, assigned_courier_id=Cxx or None
+
+PLACED --> PLACED : POST /orders/{id}/accept\n[Delivery unreachable / timeout -> 503]\n/ NO DB write (stays PLACED, Demo Step 6)
+
+PLACED --> REJECTED : POST /orders/{id}/reject {reason}\n[non-blank reason (BR-13), owner matches]
+
+PLACED --> CANCELLED : POST /orders/{id}/cancel {customerId}\n[owning customer only (BR-13)]
+
+state ACCEPTED : prep_minutes set (5..90)\nassigned_courier_id = Cxx (or None while WAITING in Delivery FIFO)\nLater FIFO sync: POST /orders/{id}/assign-courier
+
+ACCEPTED --> READY : POST /orders/{id}/ready\n[owner matches (BR-14);\nallowed even while still waiting for a courier]
+
+state READY : Food ready for courier pickup\nMay receive late FIFO courier via POST /orders/{id}/assign-courier
+
+READY --> PICKED_UP : POST /orders/{id}/picked-up {courierId}\n[called by Delivery 8003 after BR-16 check;\ncourierId == assigned_courier_id]
+
+state PICKED_UP : Courier en route to customer district
+
+PICKED_UP --> DELIVERED : POST /orders/{id}/delivered {courierId}\n[called by Delivery 8003 after BR-16 check;\ncourierId == assigned_courier_id]\n/ Ordering returns customerDistrict -> Delivery frees courier (BR-15)
+
+state REJECTED #FEE2E2 : Terminal state (is_terminal() == True)\nrejection_reason recorded
+state CANCELLED #FEE2E2 : Terminal state (is_terminal() == True)\nNo further transitions allowed (409 Conflict)
+state DELIVERED #DCFCE7 : Terminal state (is_terminal() == True)\nNo further transitions allowed (409 Conflict)
+
+REJECTED --> [*]
+CANCELLED --> [*]
+DELIVERED --> [*]
+
+note bottom of PLACED
+  **Change Log (Iteration 2 -> Iteration 3):**
+  - OrderStatus is now a Python StrEnum in services.ordering.domain.models (sole authority: Ordering 8002).
+  - Transitions are triggered via frozen REST endpoints (D3) instead of in-process Java controllers.
+  - PLACED -> ACCEPTED is guarded by synchronous Delivery POST /assignments; 503 leaves order PLACED.
+  - READY -> PICKED_UP and PICKED_UP -> DELIVERED are triggered by Delivery (8003) over HTTP.
+  - Any disallowed transition raises ConflictError -> HTTP 409 (BR-14).
+end note
+
+@enduml
