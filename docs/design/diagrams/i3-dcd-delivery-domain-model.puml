@@ -1,0 +1,118 @@
+@startuml i3-dcd-delivery-domain-model
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam packageStyle rectangle
+skinparam nodesep 35
+skinparam ranksep 50
+set separator none
+
+title FoodFlow Iteration 3 — Delivery Service (Port 8003) DCD, Part 1a: Domain Models & Errors (D4 — Python 3.12+)
+
+package "services.delivery.domain.models" {
+    class Courier <<entity>> {
+        - _id : str
+        - _name : str
+        - _pin : str
+        - _current_district : str
+        - _online : bool
+        - _active_order_id : int | None
+        + __init__(courier_id : str, name : str, pin : str, current_district : str, online : bool = False, active_order_id : int | None = None) : None
+        + id : str <<property>>
+        + name : str <<property>>
+        + current_district : str <<property>>
+        + online : bool <<property>>
+        + active_order_id : int | None <<property>>
+        + is_available : bool <<property>>
+        + verify_pin(candidate : str) : bool
+        + go_online() : None
+        + go_offline() : None
+        + assign(order_id : int) : None
+        + complete_delivery(destination_district : str) : None
+    }
+
+    class DeliveryJob <<frozen dataclass>> {
+        + order_id : int
+        + courier_id : str
+        + restaurant_district : str
+        + customer_district : str | None
+    }
+
+    class WaitingEntry <<frozen dataclass>> {
+        + order_id : int
+        + restaurant_district : str
+        + customer_district : str | None
+    }
+
+    class DeliveredOrder <<frozen dataclass>> {
+        + order_id : int
+        + customer_district : str
+    }
+
+    enum AssignmentStatus <<StrEnum>> {
+        ASSIGNED
+        WAITING
+    }
+
+    class AssignmentResult <<frozen dataclass>> {
+        + order_id : int
+        + courier_id : str | None
+        + status : AssignmentStatus
+    }
+
+    class CourierStatus <<frozen dataclass>> {
+        + courier : Courier
+        + assigned_order_id : int | None
+    }
+
+    class DeliveryOutcome <<frozen dataclass>> {
+        + courier : Courier
+        + order_id : int
+        + next_assigned_order_id : int | None
+    }
+
+    AssignmentResult --> "1" AssignmentStatus : status
+    CourierStatus --> "1" Courier : courier
+    DeliveryOutcome --> "1" Courier : courier
+    DeliveryJob ..> Courier : courier_id (by id)
+}
+
+package "services.delivery.domain.errors" {
+    class DomainError {
+        + message : str
+        + code : str
+        + __init__(message : str, code : str | None = None) : None
+    }
+    class ValidationError <<HTTP 400>>
+    class NotFoundError <<HTTP 404>>
+    class ConflictError <<HTTP 409>>
+    class ServiceUnavailableError <<HTTP 503>>
+
+    DomainError <|-- ValidationError
+    DomainError <|-- NotFoundError
+    DomainError <|-- ConflictError
+    DomainError <|-- ServiceUnavailableError
+}
+
+Courier ..> ConflictError : raises (BR-16)
+
+note right of Courier
+  **GRASP Information Expert (BR-16):** the courier knows its own job, so
+  go_online / go_offline / assign refuse (ConflictError) while active_order_id is set.
+  complete_delivery moves it to the delivery district and frees it (BR-15).
+  **Encapsulation:** private fields + read-only properties, so no caller can
+  set online = False and bypass BR-16. (I2: pin was hidden in the e-mail slot; now it is a real field.)
+end note
+
+note bottom of DeliveryJob
+  **Value objects (SOLID SRP):** frozen dataclasses carry data between
+  service, repositories and gateway. They hold no rules; the rules stay in Courier.
+end note
+
+note bottom of DomainError
+  Domain failures are exceptions in domain words. The API tier maps them to
+  400 / 404 / 409 / 503 in ONE place (ErrorMapper) — the domain knows no HTTP.
+end note
+
+@enduml

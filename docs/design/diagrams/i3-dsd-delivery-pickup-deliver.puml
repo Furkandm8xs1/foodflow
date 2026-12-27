@@ -1,0 +1,140 @@
+@startuml i3-dsd-delivery-pickup-deliver
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow false
+skinparam noteFontSize 12
+skinparam maxMessageSize 400
+
+title FoodFlow Iteration 3 — Design Sequence Diagram (D5): Pick Up & Deliver Order (Delivery 8003 -> Ordering 8002)
+
+participant "client : ConsoleClient" as client
+participant "router : DeliveryRouter" as router
+participant "service : DeliveryService" as service
+participant "couriers : CourierRepository" as couriers
+participant "courier : Courier" as courier
+participant "queue : WaitingQueueRepository" as queue
+participant "ordering : OrderingGateway" as ordering
+participant "Ordering Service (8002)" as osvc <<external service>>
+
+note over router
+  **API tier:** every route = parse -> ONE DeliveryService call -> convert to DTO.
+  RequestLogger logs every request and every refusal (F18).
+end note
+
+== Part A — Courier picks up a READY order (F14, BR-14, BR-16) ==
+
+client -> router : POST /couriers/{courierId}/pickup/{orderId}
+activate router
+router -> service : pick_up(courier_id : str, order_id : int) : DeliveryJob
+activate service
+service -> couriers : find_by_id(courier_id : str) : Courier | None
+couriers --> service : courier
+service -> couriers : find_job_by_order(order_id : int) : DeliveryJob | None
+couriers --> service : job (or None)
+
+note right of service
+  **GRASP Controller:** local rules first (_require_own_job, BR-16):
+  only the assigned courier may pick up this order.
+end note
+
+alt job is None or job.courier_id != courier.id  [BR-16: not this courier's order]
+    service --> router : raise ConflictError("order #1002 is assigned to C01")
+    router --> client : 409 {"detail": "order #1002 is assigned to C01"}
+else this courier holds the job
+    service -> ordering : mark_picked_up(order_id : int, courier_id : str) : None
+    activate ordering
+    ordering -> osvc : POST /orders/{orderId}/picked-up {"courierId": "C01"}
+    alt Ordering answers 200 (order was READY)
+        osvc --> ordering : 200 OrderResponse (status PICKED_UP)
+        ordering --> service : None
+        service --> router : job
+        router --> client : 200 {"courierId": "C01", "orderId": 1002, "status": "PICKED_UP"}
+    else Ordering answers 409 (order is not READY, BR-14)
+        osvc --> ordering : 409 {"detail": "..."}
+        ordering --> service : raise ConflictError (translated: anti-corruption layer)
+        service --> router : propagate ConflictError
+        router --> client : 409 {"detail": "..."}
+    end
+    deactivate ordering
+end
+deactivate service
+deactivate router
+
+== Part B — Courier delivers a PICKED_UP order (F14, BR-14, BR-15, BR-16) ==
+
+client -> router : POST /couriers/{courierId}/deliver/{orderId}
+activate router
+router -> service : deliver(courier_id : str, order_id : int) : DeliveryOutcome
+activate service
+service -> couriers : find_by_id(courier_id : str) : Courier | None
+couriers --> service : courier
+service -> service : _require_own_job(courier : Courier, order_id : int) : DeliveryJob
+
+note right of service
+  Same BR-16 check as Part A (reads couriers.find_job_by_order);
+  a wrong courier gets 409 before any remote call.
+end note
+
+service -> ordering : mark_delivered(order_id : int, courier_id : str) : DeliveredOrder
+activate ordering
+ordering -> osvc : POST /orders/{orderId}/delivered {"courierId": "C01"}
+osvc --> ordering : 200 {"status": "DELIVERED", "customerDistrict": "Kadıköy"}
+create participant "delivered : DeliveredOrder" as delivered
+ordering -> delivered : <<create>> DeliveredOrder(order_id : int, customer_district : str)
+ordering --> service : delivered
+deactivate ordering
+
+note right of service
+  **Remote call BEFORE any local write.** Ordering is the only authority
+  over OrderStatus (BR-14); the courier is freed only after it confirmed.
+end note
+
+service -> courier : complete_delivery(destination_district : str) : None
+note right of courier
+  **GRASP Information Expert (BR-15, BR-16):** courier moves to the
+  delivery district and has no active job any more.
+end note
+service -> couriers : complete_job(courier : Courier, order_id : int) : None
+note right of couriers : one SQLite transaction: UPDATE couriers + DELETE active_jobs (BR-18)
+
+service -> service : _dispatch_waiting_to(courier : Courier) : int | None
+activate service #DDDDDD
+service -> queue : peek() : WaitingEntry | None
+queue --> service : oldest entry (lowest seq) or None
+
+alt waiting queue is not empty  [BR-15: oldest waiting order goes to the courier who just became free]
+    service -> ordering : assign_courier(order_id : int, courier_id : str) : None
+    activate ordering
+    ordering -> osvc : POST /orders/{nextId}/assign-courier {"courierId": "C01"}
+    osvc --> ordering : 200 OrderResponse (assignedCourierId C01)
+    ordering --> service : None
+    deactivate ordering
+    create participant "job : DeliveryJob" as job
+    service -> job : <<create>> DeliveryJob(order_id : int, courier_id : str, restaurant_district : str, customer_district : str | None)
+    service -> courier : assign(order_id : int) : None
+    service -> couriers : assign_job(courier : Courier, job : DeliveryJob) : None
+    service -> queue : remove(order_id : int) : None
+    note right of queue
+      Order of writes: assign first, dequeue second. A crash in between leaves
+      an entry that already has a job; _next_waiting_entry drops such stale heads.
+    end note
+else waiting queue is empty
+    service --> service : None
+end
+deactivate service
+
+service --> router : DeliveryOutcome(courier, order_id, next_assigned_order_id)
+deactivate service
+router --> client : 200 {"courierId": "C01", "orderId": 1001, "status": "DELIVERED",\n"currentDistrict": "Kadıköy", "nextAssignedOrderId": 1002 | null}
+deactivate router
+
+note over client, osvc
+  **GRASP / SOLID shown here:** Controller (DeliveryService), Information Expert (Courier),
+  Pure Fabrication (CourierDispatcher selects; DeliveryService orchestrates),
+  Low Coupling + DIP (the domain only knows OrderingGateway, never httpx or JSON),
+  Protected Variations (a fake gateway replaces Ordering in unit tests).
+end note
+
+@enduml

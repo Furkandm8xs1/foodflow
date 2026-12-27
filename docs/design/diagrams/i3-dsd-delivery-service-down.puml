@@ -1,0 +1,126 @@
+@startuml i3-dsd-delivery-service-down
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow false
+skinparam noteFontSize 12
+skinparam maxMessageSize 400
+
+title FoodFlow Iteration 3 — Design Sequence Diagram (D5): Failure — the Ordering Service does not answer (Delivery 8003 never crashes, never half-saves)
+
+participant "client : ConsoleClient" as client
+participant "router : DeliveryRouter" as router
+participant "mapper : ErrorMapper" as mapper
+participant "service : DeliveryService" as service
+participant "couriers : CourierRepository" as couriers
+participant "courier : Courier" as courier
+participant "queue : WaitingQueueRepository" as queue
+participant "ordering : HttpxOrderingGateway" as ordering
+participant "Ordering Service (8002)" as osvc <<STOPPED>>
+
+note over ordering
+  The adapter is the ONLY class that knows httpx. It always uses a timeout
+  (HTTP_TIMEOUT_SECONDS = 3.0) and turns httpx.TransportError / 5xx
+  into the domain exception ServiceUnavailableError.
+end note
+
+== Part A — deliver while Ordering is down: refuse with 503, change nothing (BR-14, BR-16) ==
+
+client -> router : POST /couriers/C01/deliver/1001
+activate router
+router -> service : deliver(courier_id : str, order_id : int) : DeliveryOutcome
+activate service
+service -> couriers : find_by_id(courier_id : str) : Courier | None
+couriers --> service : courier C01 (holds job 1001)
+service -> service : _require_own_job(courier : Courier, order_id : int) : DeliveryJob
+service -> ordering : mark_delivered(order_id : int, courier_id : str) : DeliveredOrder
+activate ordering
+ordering ->x osvc : POST /orders/1001/delivered  (connection refused or no answer within 3.0 s)
+ordering --> service : raise ServiceUnavailableError("Ordering service did not answer")
+deactivate ordering
+
+note right of service
+  **NOTHING was written:** the remote call comes before every local write, so
+  C01 still holds job 1001 in delivery.db and the order stays PICKED_UP in ordering.db.
+  Once Ordering is back, the courier simply repeats the command.
+end note
+
+service --> router : propagate ServiceUnavailableError
+deactivate service
+router -> mapper : (FastAPI calls the exception handler registered by DeliveryAppFactory) map_domain_error(request : Request, exc : DomainError) : JSONResponse
+mapper -> mapper : log.warning("refused POST /couriers/C01/deliver/1001: Ordering service did not answer")
+mapper --> router : 503 {"detail": "Ordering service is unavailable. Please try again later."}
+router --> client : 503 {"detail": "Ordering service is unavailable. Please try again later."}
+deactivate router
+client -> client : print "Sorry: Ordering service is unavailable. Please try again later." (BR-9: friendly, no stack trace)
+
+== Part B — Ordering confirmed the delivery, then stopped before the queue sync: the delivery is NOT lost ==
+
+client -> router : POST /couriers/C01/deliver/1001
+activate router
+router -> service : deliver(courier_id : str, order_id : int) : DeliveryOutcome
+activate service
+service -> ordering : mark_delivered(order_id : int, courier_id : str) : DeliveredOrder
+ordering --> service : DeliveredOrder(order_id = 1001, customer_district = "Kadıköy")  (Ordering answered 200)
+service -> courier : complete_delivery(destination_district : str) : None
+service -> couriers : complete_job(courier : Courier, order_id : int) : None
+service -> service : _dispatch_waiting_to(courier : Courier) : int | None
+activate service #DDDDDD
+service -> queue : peek() : WaitingEntry | None
+queue --> service : entry for order 1002
+service -> ordering : assign_courier(order_id : int, courier_id : str) : None
+activate ordering
+ordering ->x osvc : POST /orders/1002/assign-courier  (no answer)
+ordering --> service : raise ServiceUnavailableError
+deactivate ordering
+service -> service : log.warning("queue sync failed, order 1002 stays waiting"); return None
+deactivate service
+
+note right of service
+  The delivery already happened in Ordering, so Delivery must NOT answer 503 and must
+  free the courier. Only the optional queue step is skipped: entry 1002 stays in
+  waiting_queue and C01 is free. FIFO is repaired by _serve_waiting_orders() at the start
+  of the next assign_order / go_online / deliver (design decision 3).
+end note
+
+service --> router : DeliveryOutcome(courier C01, order_id 1001, next_assigned_order_id None)
+deactivate service
+router --> client : 200 {"status": "DELIVERED", "currentDistrict": "Kadıköy", "nextAssignedOrderId": null}
+deactivate router
+
+== Part C — a courier goes online while orders wait and Ordering is down: refuse, courier stays offline (BR-15) ==
+
+client -> router : POST /couriers/C02/online
+activate router
+router -> service : go_online(courier_id : str) : CourierStatus
+activate service
+service -> couriers : find_by_id(courier_id : str) : Courier | None
+couriers --> service : courier C02 (a fresh object, online = False)
+service -> courier : go_online() : None
+note right of courier : changes the in-memory object only; nothing is saved yet
+service -> queue : peek() : WaitingEntry | None
+queue --> service : entry for order 1002
+service -> ordering : assign_courier(order_id : int, courier_id : str) : None
+activate ordering
+ordering ->x osvc : POST /orders/1002/assign-courier  (no answer)
+ordering --> service : raise ServiceUnavailableError
+deactivate ordering
+
+note right of service
+  No couriers.save() / assign_job() call is reached: C02 stays offline in delivery.db. This keeps the invariant
+  "waiting queue not empty => no free online courier" (BR-15 FIFO) true.
+end note
+
+service --> router : propagate ServiceUnavailableError
+deactivate service
+router --> client : 503 {"detail": "Ordering service is unavailable. Please try again later."}
+deactivate router
+
+note over client, osvc
+  **GRASP / SOLID shown here:** Protected Variations + DIP (the failure is a domain exception, not an httpx error),
+  Controller (DeliveryService decides the order: validate -> remote call -> write), Pure Fabrication (ErrorMapper:
+  one place maps exceptions to 400 / 404 / 409 / 503 and logs the refusal, F18).
+end note
+
+@enduml

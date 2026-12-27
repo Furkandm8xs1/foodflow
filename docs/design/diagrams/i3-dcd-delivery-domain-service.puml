@@ -1,0 +1,138 @@
+@startuml i3-dcd-delivery-domain-service
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam packageStyle rectangle
+skinparam nodesep 35
+skinparam ranksep 55
+set separator none
+
+title FoodFlow Iteration 3 — Delivery Service (Port 8003) DCD, Part 1b: Domain Service, Dispatcher & Ports (D4 — Python 3.12+)
+
+package "services.delivery.domain.service" {
+    class DeliveryService <<Controller>> {
+        - _couriers : CourierRepository
+        - _queue : WaitingQueueRepository
+        - _districts : DistrictRepository
+        - _dispatcher : CourierDispatcher
+        - _ordering : OrderingGateway
+        - _clock : Clock
+        + __init__(couriers : CourierRepository, queue : WaitingQueueRepository, districts : DistrictRepository, dispatcher : CourierDispatcher, ordering : OrderingGateway, clock : Clock) : None
+        + current_time() : datetime
+        + list_couriers() : list[Courier]
+        + login(courier_id : str, pin : str) : Courier
+        + go_online(courier_id : str) : CourierStatus
+        + go_offline(courier_id : str) : CourierStatus
+        + assign_order(order_id : int, restaurant_district : str, customer_district : str | None = None) : AssignmentResult
+        + get_job(courier_id : str) : DeliveryJob | None
+        + pick_up(courier_id : str, order_id : int) : DeliveryJob
+        + deliver(courier_id : str, order_id : int) : DeliveryOutcome
+        - _require_courier(courier_id : str) : Courier
+        - _require_own_job(courier : Courier, order_id : int) : DeliveryJob
+        - _next_waiting_entry() : WaitingEntry | None
+        - _dispatch_waiting_to(courier : Courier) : int | None
+        - _serve_waiting_orders() : None
+    }
+}
+
+package "services.delivery.domain.dispatcher" {
+    class CourierDispatcher <<Pure Fabrication>> {
+        - _couriers : CourierRepository
+        - _districts : DistrictRepository
+        + __init__(couriers : CourierRepository, districts : DistrictRepository) : None
+        + available_couriers() : list[Courier]
+        + find_nearest_available(restaurant_district : str) : Courier | None
+    }
+}
+
+package "services.delivery.domain.ports  (owned by the domain — SOLID DIP)" {
+    interface Clock <<interface>> {
+        + now() : datetime
+    }
+
+    interface CourierRepository <<interface>> {
+        + find_by_id(courier_id : str) : Courier | None
+        + find_all() : list[Courier]
+        + find_job_by_order(order_id : int) : DeliveryJob | None
+        + save(courier : Courier) : None
+        + assign_job(courier : Courier, job : DeliveryJob) : None
+        + complete_job(courier : Courier, order_id : int) : None
+    }
+
+    interface WaitingQueueRepository <<interface>> {
+        + enqueue(entry : WaitingEntry) : None
+        + peek() : WaitingEntry | None
+        + remove(order_id : int) : None
+        + contains(order_id : int) : bool
+    }
+
+    interface DistrictRepository <<interface>> {
+        + is_known_district(name : str) : bool
+        + distance_km(from_district : str, to_district : str) : float
+    }
+
+    interface OrderingGateway <<interface>> {
+        + assign_courier(order_id : int, courier_id : str) : None
+        + mark_picked_up(order_id : int, courier_id : str) : None
+        + mark_delivered(order_id : int, courier_id : str) : DeliveredOrder
+    }
+}
+
+' model classes from Part 1a, shown as names only
+class Courier
+class DeliveryJob
+class WaitingEntry
+class DeliveredOrder
+class AssignmentResult
+class CourierStatus
+class DeliveryOutcome
+
+DeliveryService --> "1" CourierDispatcher : _dispatcher
+DeliveryService --> "1" CourierRepository : _couriers
+DeliveryService --> "1" WaitingQueueRepository : _queue
+DeliveryService --> "1" DistrictRepository : _districts
+DeliveryService --> "1" OrderingGateway : _ordering
+DeliveryService --> "1" Clock : _clock
+CourierDispatcher --> "1" CourierRepository : _couriers
+CourierDispatcher --> "1" DistrictRepository : _districts
+
+DeliveryService ..> Courier : loads / mutates
+DeliveryService ..> DeliveryJob : <<create>>
+DeliveryService ..> WaitingEntry : <<create>>
+DeliveryService ..> AssignmentResult : <<create>>
+DeliveryService ..> CourierStatus : <<create>>
+DeliveryService ..> DeliveryOutcome : <<create>>
+OrderingGateway ..> DeliveredOrder : returns
+CourierRepository ..> Courier
+CourierRepository ..> DeliveryJob
+WaitingQueueRepository ..> WaitingEntry
+
+note right of DeliveryService
+  **GRASP Controller (BR-15, BR-16, F12-F14, F16):** receives every system operation
+  from the API tier and coordinates it, in a fixed order:
+  1. check local rules (Courier), 2. call Ordering (OrderingGateway), 3. only then write.
+  A remote failure therefore leaves Delivery data unchanged (no half-save).
+  _serve_waiting_orders keeps FIFO even after a failed queue sync (see design decision 3).
+  No FastAPI, no sqlite3, no httpx in this tier.
+end note
+
+note right of CourierDispatcher
+  **GRASP Pure Fabrication / Low Coupling (BR-15):** the only class that knows
+  "nearest free online courier, tie -> lowest id". It selects only: it never
+  writes and never calls another service. SOLID SRP.
+end note
+
+note bottom of OrderingGateway
+  **SOLID DIP / ISP + GRASP Protected Variations:** the domain OWNS this port and speaks
+  domain words (ServiceUnavailableError, ConflictError). HttpxOrderingGateway (dal) is the
+  adapter; unit tests inject a fake.
+end note
+
+note bottom of WaitingQueueRepository
+  **FIFO contract (BR-15):** peek() returns the oldest entry
+  (lowest sequence number). In I2 the queue lived inside OrderRepository
+  (enqueueWaitingOrder / dequeueWaitingOrder); Delivery now owns it.
+end note
+
+@enduml
