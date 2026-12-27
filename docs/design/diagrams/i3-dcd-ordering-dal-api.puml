@@ -49,6 +49,7 @@ package "services.ordering.dal" {
         - seed_districts_path : Path
         + __init__(db_path : Path, seed_districts_path : Path) : None
         + connect() : sqlite3.Connection
+        + transaction() : Iterator[sqlite3.Connection]
         + initialize() : None
         - _create_schema(conn : sqlite3.Connection) : None
         - _seed_districts_if_empty(conn : sqlite3.Connection) : None
@@ -118,6 +119,7 @@ package "services.ordering.api" {
 
     class ErrorMapper <<Pure Fabrication>> {
         + map_domain_error(exc : DomainError) : JSONResponse
+        + map_validation_error(exc : RequestValidationError) : JSONResponse
     }
 }
 

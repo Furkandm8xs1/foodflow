@@ -155,16 +155,17 @@ Each service creates its tables via `CREATE TABLE IF NOT EXISTS ...` on startup,
 ### 4.2 `ordering.db` (Ordering Service — Furkan)
 - `districts(name TEXT PRIMARY KEY)`
 - `district_distances(district_a TEXT NOT NULL, district_b TEXT NOT NULL, distance_km REAL NOT NULL, PRIMARY KEY (district_a, district_b))`
+  *(Seed both self-pairs `(a, a, sameDistrictKm = 2.0)` and both directions `(a, b, km)` & `(b, a, km)` so `distance_km` is a single parameterised `SELECT`.)*
 - `customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, district TEXT NOT NULL, street TEXT NOT NULL)`
 - `carts(customer_id INTEGER PRIMARY KEY, restaurant_id TEXT NOT NULL, restaurant_name TEXT NOT NULL, restaurant_district TEXT NOT NULL, FOREIGN KEY (customer_id) REFERENCES customers(id))`
-- `cart_lines(customer_id INTEGER NOT NULL, item_id TEXT NOT NULL, quantity INTEGER NOT NULL, PRIMARY KEY (customer_id, item_id), FOREIGN KEY (customer_id) REFERENCES carts(customer_id) ON DELETE CASCADE)`
+- `cart_lines(customer_id INTEGER NOT NULL, line_index INTEGER NOT NULL, item_id TEXT NOT NULL, quantity INTEGER NOT NULL, PRIMARY KEY (customer_id, item_id), FOREIGN KEY (customer_id) REFERENCES carts(customer_id) ON DELETE CASCADE)`
 - `orders(id INTEGER PRIMARY KEY, status TEXT NOT NULL, customer_id INTEGER NOT NULL, customer_email TEXT NOT NULL, customer_district TEXT NOT NULL, delivery_street TEXT NOT NULL, restaurant_id TEXT NOT NULL, restaurant_name TEXT NOT NULL, restaurant_district TEXT NOT NULL, subtotal TEXT NOT NULL, delivery_fee TEXT NOT NULL, total TEXT NOT NULL, prep_minutes INTEGER, rejection_reason TEXT, assigned_courier_id TEXT, FOREIGN KEY (customer_id) REFERENCES customers(id))`
   *(Order IDs start at `1001`: compute `max(id) + 1` or `1001` when empty, matching `BR-6`.)*
 - `order_lines(order_id INTEGER NOT NULL, line_index INTEGER NOT NULL, item_id TEXT NOT NULL, item_name TEXT NOT NULL, unit_price TEXT NOT NULL, quantity INTEGER NOT NULL, line_total TEXT NOT NULL, PRIMARY KEY (order_id, line_index), FOREIGN KEY (order_id) REFERENCES orders(id))`
 
 ### 4.3 `delivery.db` (Delivery Service — Semih)
 - `districts(name TEXT PRIMARY KEY)`
-- `district_distances(district_a TEXT NOT NULL, district_b TEXT NOT NULL, distance_km REAL NOT NULL, PRIMARY KEY (district_a, district_b))`
+- `district_distances(district_a TEXT NOT NULL, district_b TEXT NOT NULL, distance_km REAL NOT NULL, PRIMARY KEY (district_a, district_b))` *(same bidirectional + self-pair seeding as Ordering)*
 - `couriers(id TEXT PRIMARY KEY, name TEXT NOT NULL, pin TEXT NOT NULL, current_district TEXT NOT NULL, online INTEGER NOT NULL, active_order_id INTEGER)`
   *(Seeded from `data/couriers.json` with `online = 0`, `active_order_id = NULL`.)*
 - `active_jobs(order_id INTEGER PRIMARY KEY, courier_id TEXT NOT NULL UNIQUE, restaurant_district TEXT NOT NULL, customer_district TEXT, FOREIGN KEY (courier_id) REFERENCES couriers(id))`
