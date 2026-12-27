@@ -1,0 +1,129 @@
+"""Domain-owned Protocol interfaces for the Ordering service (SOLID DIP & ISP).
+
+Hand-written sqlite3 repositories (Furkan) and httpx gateways (Necip) implement
+these protocols; the thin FastAPI router delegates exclusively to OrderingUseCases.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Protocol
+
+from services.ordering.domain.models import (
+    AssignmentResult,
+    Cart,
+    CartSummary,
+    CatalogItemSnapshot,
+    CatalogMenuSnapshot,
+    Customer,
+    Order,
+    OrderStatus,
+)
+
+
+class Clock(Protocol):
+    """Injected clock so FOODFLOW_TIME and FixedClock control time deterministically."""
+
+    def now(self) -> datetime: ...
+
+
+class CustomerRepository(Protocol):
+    """Persistence contract for Customer aggregates (SOLID DIP)."""
+
+    def find_by_id(self, customer_id: int) -> Customer | None: ...
+    def find_by_email(self, email: str) -> Customer | None: ...
+    def exists_by_email(self, email: str) -> bool: ...
+    def create(self, customer: Customer) -> Customer: ...
+
+
+class CartRepository(Protocol):
+    """Persistence contract for active shopping carts (SOLID DIP)."""
+
+    def find_by_customer_id(self, customer_id: int) -> Cart | None: ...
+    def save(self, cart: Cart) -> None: ...
+    def clear(self, customer_id: int) -> None: ...
+
+
+class OrderRepository(Protocol):
+    """Persistence contract for Order aggregates and atomic checkout (SOLID DIP, BR-18)."""
+
+    def find_by_id(self, order_id: int) -> Order | None: ...
+    def find_by_customer_id(self, customer_id: int) -> list[Order]: ...
+    def find_by_restaurant_id(
+        self,
+        restaurant_id: str,
+        status: OrderStatus | None = None,
+    ) -> list[Order]: ...
+    def next_order_id(self) -> int: ...
+    def save(self, order: Order) -> None: ...
+    def save_order_and_clear_cart(self, order: Order, customer_id: int) -> None: ...
+
+
+class DistrictRepository(Protocol):
+    """Read-only lookup contract for Ordering's own district distance matrix (BR-4, BR-12)."""
+
+    def is_known_district(self, name: str) -> bool: ...
+    def canonical_name(self, name: str) -> str | None: ...
+    def distance_km(self, from_district: str, to_district: str) -> float: ...
+
+
+class CatalogGateway(Protocol):
+    """Cross-service gateway contract from Ordering to Catalog (Port 8001, SOLID DIP)."""
+
+    def get_item_with_restaurant(self, item_id: str) -> CatalogItemSnapshot: ...
+    def get_restaurant_menu(self, restaurant_id: str) -> CatalogMenuSnapshot: ...
+    def is_restaurant_open(self, restaurant_id: str, at: datetime | None = None) -> bool: ...
+
+
+class DeliveryGateway(Protocol):
+    """Cross-service gateway contract from Ordering to Delivery (Port 8003, SOLID DIP)."""
+
+    def request_assignment(
+        self,
+        order_id: int,
+        restaurant_district: str,
+        customer_district: str,
+    ) -> AssignmentResult: ...
+
+
+class OrderingUseCases(Protocol):
+    """Application/domain facade invoked by the thin FastAPI router (GRASP Controller)."""
+
+    def register_customer(self, name: str, email: str, district: str, street: str) -> Customer: ...
+    def login_customer(self, email: str) -> Customer: ...
+    def add_cart_item(self, customer_id: int, item_id: str, quantity: int) -> CartSummary: ...
+    def get_cart(self, customer_id: int) -> CartSummary: ...
+    def update_cart_item(self, customer_id: int, item_id: str, quantity: int) -> CartSummary: ...
+    def remove_cart_item(self, customer_id: int, item_id: str) -> CartSummary: ...
+    def clear_cart(self, customer_id: int) -> CartSummary: ...
+    def place_order(self, customer_id: int) -> Order: ...
+    def list_customer_orders(self, customer_id: int) -> list[Order]: ...
+    def get_order(self, order_id: int) -> Order: ...
+    def cancel_order(
+        self,
+        order_id: int,
+        *,
+        customer_id: int | None = None,
+        customer_email: str | None = None,
+    ) -> Order: ...
+    def list_restaurant_orders(
+        self,
+        restaurant_id: str,
+        status: OrderStatus | None = None,
+    ) -> list[Order]: ...
+    def accept_order(
+        self,
+        order_id: int,
+        prep_minutes: int,
+        restaurant_id: str | None = None,
+    ) -> Order: ...
+    def reject_order(
+        self,
+        order_id: int,
+        reason: str,
+        restaurant_id: str | None = None,
+    ) -> Order: ...
+    def mark_ready(self, order_id: int, restaurant_id: str | None = None) -> Order: ...
+    def mark_picked_up(self, order_id: int, courier_id: str) -> Order: ...
+    def mark_delivered(self, order_id: int, courier_id: str) -> Order: ...
+    def assign_courier(self, order_id: int, courier_id: str) -> Order: ...

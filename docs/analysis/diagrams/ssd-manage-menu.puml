@@ -1,5 +1,6 @@
 @startuml ssd-manage-menu
 skinparam style strictuml
+title SSD 4 - Manage Menu (UC9) - Iteration 3
 actor "Restaurant Owner" as Owner
 participant ":System" as S
 

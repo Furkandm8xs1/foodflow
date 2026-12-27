@@ -33,7 +33,7 @@
 | **Catalog Service (`8001`)** — full Python DCD ([`i3-dcd-catalog.md`](i3-dcd-catalog.md)) | Mustafa Örnek | [`diagrams/i3-dcd-catalog.puml`](diagrams/i3-dcd-catalog.puml) · [`diagrams/i3-dcd-catalog.png`](diagrams/i3-dcd-catalog.png) | Ready |
 | **Ordering Service (`8002`)** — Domain & Gateways DCD | Necip Toksöz | `diagrams/i3-dcd-ordering-domain.puml` | Phase 1 PR (Necip) |
 | **Ordering Service (`8002`)** — SQLite DAL, API & Wiring DCD | Furkan Ali Çetin | [`diagrams/i3-dcd-ordering-dal-api.puml`](diagrams/i3-dcd-ordering-dal-api.puml) | Ready |
-| **Delivery Service (`8003`)** — full Python DCD | Semih | `diagrams/i3-dcd-delivery.puml` | Phase 1 PR (Semih) |
+| **Delivery Service (`8003`)** — full 4-part Python DCD ([`i3-dcd-delivery.md`](i3-dcd-delivery.md)) | Semih | [`i3-dcd-delivery-domain-model.puml`](diagrams/i3-dcd-delivery-domain-model.puml) · [`domain-service`](diagrams/i3-dcd-delivery-domain-service.puml) · [`dal`](diagrams/i3-dcd-delivery-dal.puml) · [`api`](diagrams/i3-dcd-delivery-api.puml) (+ `.png`) | Ready |
 | **Order State Machine** — updated for microservices | Necip Toksöz | `diagrams/i3-state-order.puml` | Phase 1 PR (Necip) |
 
 ---
@@ -44,5 +44,5 @@
 |---|---|---|---|
 | **Place Order** (`Client → Ordering → Catalog`) | Necip Toksöz | `diagrams/i3-dsd-place-order.puml` | Phase 1 PR (Necip) |
 | **Accept Order + Courier Assignment** (`Client → Ordering → Delivery`) | Necip Toksöz | `diagrams/i3-dsd-accept-order.puml` | Phase 1 PR (Necip) |
-| **Pick Up & Deliver** (`Client → Delivery → Ordering`) | Semih | `diagrams/i3-dsd-deliver-order.puml` | Phase 1 PR (Semih) |
-| **Service-Down Failure** (Delivery stopped during `acceptOrder` → `503`, no half-save) | Semih | `diagrams/i3-dsd-failure-delivery-down.puml` | Phase 1 PR (Semih) |
+| **Pick Up & Deliver** (`Client → Delivery → Ordering`) | Semih | [`diagrams/i3-dsd-delivery-pickup-deliver.puml`](diagrams/i3-dsd-delivery-pickup-deliver.puml) · [`.png`](diagrams/i3-dsd-delivery-pickup-deliver.png) | Ready |
+| **Service-Down Failure** (Ordering stopped during `deliver` → `503`, no half-save) | Semih | [`diagrams/i3-dsd-delivery-service-down.puml`](diagrams/i3-dsd-delivery-service-down.puml) · [`.png`](diagrams/i3-dsd-delivery-service-down.png) | Ready |

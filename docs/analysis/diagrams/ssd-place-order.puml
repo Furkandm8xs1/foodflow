@@ -1,18 +1,29 @@
 @startuml ssd-place-order
 skinparam style strictuml
+title SSD 1 - Place Order (UC5, UC6) - Iteration 3
 actor Customer
 participant ":System" as S
 
+note over S
+  :System = the whole FoodFlow system
+  (console client + Catalog, Ordering, Delivery services).
+  Internal HTTP calls are shown in the DSDs (D5), not here.
+end note
+
 opt customer not yet identified in session
   Customer -> S : registerCustomer(name, email, district, street) / loginCustomer(email)
-  S --> Customer : active customer & delivery address
+  alt valid data & known district & email not used before [BR-4, BR-8]
+    S --> Customer : active customer & delivery address (persisted)
+  else invalid data / unknown district / duplicate email / unknown email
+    S --> Customer : refusal message (nothing saved, logged)
+  end
 end
 
 Customer -> S : listRestaurants(cuisine, district)
 S --> Customer : matching restaurants (OPEN/CLOSED at current clock, minimumBasket)
 
 Customer -> S : viewMenu(restaurantId)
-S --> Customer : categorized menu items (price, available/unavailable)
+S --> Customer : categorized menu items (live price, available/unavailable)
 
 loop for each desired item
   Customer -> S : addItem(itemId, quantity)
@@ -20,6 +31,8 @@ loop for each desired item
     S --> Customer : updated cart (lines, subtotal, distance-based fee)
   else closed restaurant / unavailable item / invalid quantity / second restaurant
     S --> Customer : refusal message (cart unchanged, logged)
+  else restaurant and menu data cannot be reached (Catalog service down) [NFR]
+    S --> Customer : "service unavailable" message (cart unchanged, logged)
   end
 end
 
@@ -28,14 +41,16 @@ alt customer identified & cart non-empty & restaurant OPEN & all items available
   S --> Customer : Order #number (status PLACED, fixed distance fee, persisted) & receipt
 else missing customer / empty cart / closed / item became unavailable / subtotal < minimumBasket
   S --> Customer : refusal message (cart & order sequence unchanged, logged)
+else restaurant and menu data cannot be reached (Catalog service down) [NFR]
+  S --> Customer : "service unavailable" message (no order created, cart unchanged, logged)
 end
 
 opt customer cancels before owner accepts/rejects [UC6, BR-13, BR-14]
   Customer -> S : cancelOrder(orderNumber)
-  alt order status is PLACED
+  alt order belongs to this customer & status is PLACED
     S --> Customer : Order #number CANCELLED (persisted)
-  else order no longer PLACED
-    S --> Customer : refusal message (only PLACED orders can be cancelled, logged)
+  else order of another customer / order no longer PLACED
+    S --> Customer : refusal message (only own PLACED orders can be cancelled, logged)
   end
 end
 @enduml
