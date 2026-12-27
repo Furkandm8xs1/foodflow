@@ -1,0 +1,166 @@
+@startuml i3-dcd-delivery-dal
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam packageStyle rectangle
+skinparam nodesep 35
+skinparam ranksep 50
+set separator none
+
+title FoodFlow Iteration 3 — Delivery Service (Port 8003) DCD, Part 2: DAL & Gateway Tier (D4 — Python 3.12+)
+
+package "services.delivery.domain.ports  (full signatures: Part 1b)" {
+    interface CourierRepository <<interface>>
+    interface WaitingQueueRepository <<interface>>
+    interface DistrictRepository <<interface>>
+    interface OrderingGateway <<interface>>
+}
+
+package "services.delivery.dal" {
+    class DataAccessError
+
+    class DeliveryDatabase <<Pure Fabrication>> {
+        - _db_path : Path
+        - _seed_couriers_path : Path
+        - _seed_districts_path : Path
+        + __init__(db_path : Path, seed_couriers_path : Path, seed_districts_path : Path) : None
+        + connect() : sqlite3.Connection
+        + initialize() : None
+        - _create_schema(conn : sqlite3.Connection) : None
+        - _seed_couriers_if_empty(conn : sqlite3.Connection) : None
+        - _seed_districts_if_empty(conn : sqlite3.Connection) : None
+    }
+
+    class SqliteCourierRepository {
+        - _db : DeliveryDatabase
+        + __init__(db : DeliveryDatabase) : None
+        + find_by_id(courier_id : str) : Courier | None
+        + find_all() : list[Courier]
+        + find_job_by_order(order_id : int) : DeliveryJob | None
+        + save(courier : Courier) : None
+        + assign_job(courier : Courier, job : DeliveryJob) : None
+        + complete_job(courier : Courier, order_id : int) : None
+        - _to_courier(row : sqlite3.Row) : Courier
+        - _to_job(row : sqlite3.Row) : DeliveryJob
+    }
+
+    class SqliteWaitingQueueRepository {
+        - _db : DeliveryDatabase
+        + __init__(db : DeliveryDatabase) : None
+        + enqueue(entry : WaitingEntry) : None
+        + peek() : WaitingEntry | None
+        + remove(order_id : int) : None
+        + contains(order_id : int) : bool
+        - _to_entry(row : sqlite3.Row) : WaitingEntry
+    }
+
+    class SqliteDistrictRepository {
+        - _db : DeliveryDatabase
+        + __init__(db : DeliveryDatabase) : None
+        + is_known_district(name : str) : bool
+        + distance_km(from_district : str, to_district : str) : float
+    }
+
+    class HttpxOrderingGateway <<Adapter>> {
+        - _http : httpx.Client
+        + __init__(base_url : str, timeout : float = 3.0, transport : httpx.BaseTransport | None = None) : None
+        + assign_courier(order_id : int, courier_id : str) : None
+        + mark_picked_up(order_id : int, courier_id : str) : None
+        + mark_delivered(order_id : int, courier_id : str) : DeliveredOrder
+        - _post(path : str, body : dict[str, str | int]) : dict[str, object]
+        - _translate_refusal(response : httpx.Response) : DomainError
+    }
+}
+
+package "delivery.db (SQLite file owned by this service only)" {
+    class couriers <<table>> {
+        id : TEXT PK
+        name : TEXT
+        pin : TEXT
+        current_district : TEXT
+        online : INTEGER
+        active_order_id : INTEGER NULL
+    }
+    class active_jobs <<table>> {
+        order_id : INTEGER PK
+        courier_id : TEXT UNIQUE
+        restaurant_district : TEXT
+        customer_district : TEXT NULL
+    }
+    class waiting_queue <<table>> {
+        seq : INTEGER PK AUTOINCREMENT
+        order_id : INTEGER UNIQUE
+        restaurant_district : TEXT
+        customer_district : TEXT NULL
+    }
+    class districts <<table>> {
+        name : TEXT PK
+    }
+    class district_distances <<table>> {
+        district_a : TEXT
+        district_b : TEXT
+        distance_km : REAL
+    }
+    active_jobs "0..1" --> "1" couriers : courier_id
+    couriers -[hidden]down-> active_jobs
+    active_jobs -[hidden]down-> waiting_queue
+    waiting_queue -[hidden]down-> districts
+    districts -[hidden]down-> district_distances
+}
+
+package "Ordering Service (8002) — a different process" {
+    class OrderingApi <<external service>> {
+        POST /orders/{id}/picked-up
+        POST /orders/{id}/delivered
+        POST /orders/{id}/assign-courier
+    }
+}
+
+' ---------- layout helpers ----------
+CourierRepository -[hidden]right-> WaitingQueueRepository
+WaitingQueueRepository -[hidden]right-> DistrictRepository
+DistrictRepository -[hidden]right-> OrderingGateway
+
+' ---------- realization ----------
+SqliteCourierRepository ..|> CourierRepository
+SqliteWaitingQueueRepository ..|> WaitingQueueRepository
+SqliteDistrictRepository ..|> DistrictRepository
+HttpxOrderingGateway ..|> OrderingGateway
+
+SqliteCourierRepository --> "1" DeliveryDatabase : _db
+SqliteWaitingQueueRepository --> "1" DeliveryDatabase : _db
+SqliteDistrictRepository --> "1" DeliveryDatabase : _db
+DeliveryDatabase ..> couriers : creates / seeds
+DeliveryDatabase ..> districts : creates / seeds
+DeliveryDatabase ..> district_distances : creates / seeds
+SqliteCourierRepository ..> couriers : parameterised SQL
+SqliteCourierRepository ..> active_jobs : parameterised SQL
+SqliteWaitingQueueRepository ..> waiting_queue : parameterised SQL
+SqliteDistrictRepository ..> district_distances : parameterised SQL
+SqliteCourierRepository ..> DataAccessError : raises
+HttpxOrderingGateway ..> OrderingApi : HTTP + timeout
+
+note bottom of DeliveryDatabase
+  **BR-18:** creates the schema on start-up and seeds couriers.json
+  (every courier online = 0, active_order_id = NULL) and
+  districts.json ONLY when the tables are empty, so runtime
+  changes survive a restart. districts.json is never modified.
+  Same-district distance = rows (a, a, 2.0); every pair is stored both ways.
+end note
+
+note bottom of SqliteCourierRepository
+  **SOLID DIP / LSP + GRASP Indirection:** implements the domain-owned port;
+  hand-written parameterised SQL (?), no ORM, no pickle, no __dict__ dump.
+  assign_job and complete_job change the couriers row and the active_jobs row
+  inside ONE SQLite transaction (all or nothing).
+end note
+
+note bottom of HttpxOrderingGateway
+  **Adapter / anti-corruption layer:** one httpx.Client, always a timeout.
+  httpx.TransportError or 5xx -> ServiceUnavailableError (API answers 503);
+  Ordering 400 / 404 / 409 -> ValidationError / NotFoundError / ConflictError.
+  The domain never sees httpx, status codes or JSON. No retry: these POSTs are not idempotent.
+end note
+
+@enduml

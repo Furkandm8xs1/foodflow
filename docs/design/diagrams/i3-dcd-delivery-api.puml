@@ -1,0 +1,178 @@
+@startuml i3-dcd-delivery-api
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam packageStyle rectangle
+skinparam nodesep 35
+skinparam ranksep 50
+set separator none
+
+title FoodFlow Iteration 3 — Delivery Service (Port 8003) DCD, Part 3: API Tier & Composition Root (D4 — Python 3.12+)
+
+package "services.delivery.domain" {
+    class DeliveryService <<Controller>> {
+        + current_time() : datetime
+        + list_couriers() : list[Courier]
+        + login(courier_id : str, pin : str) : Courier
+        + go_online(courier_id : str) : CourierStatus
+        + go_offline(courier_id : str) : CourierStatus
+        + assign_order(order_id : int, restaurant_district : str, customer_district : str | None = None) : AssignmentResult
+        + get_job(courier_id : str) : DeliveryJob | None
+        + pick_up(courier_id : str, order_id : int) : DeliveryJob
+        + deliver(courier_id : str, order_id : int) : DeliveryOutcome
+    }
+
+    class DomainError {
+        + message : str
+        + code : str
+    }
+    class ValidationError
+    class NotFoundError
+    class ConflictError
+    class ServiceUnavailableError
+    DomainError <|-- ValidationError
+    DomainError <|-- NotFoundError
+    DomainError <|-- ConflictError
+    DomainError <|-- ServiceUnavailableError
+
+    interface Clock <<interface>> {
+        + now() : datetime
+    }
+}
+
+package "services.delivery.api.schemas" {
+    class LoginRequest <<Pydantic DTO>> {
+        + courierId : str
+        + pin : str
+    }
+    class AssignmentRequest <<Pydantic DTO>> {
+        + orderId : int
+        + restaurantDistrict : str
+        + customerDistrict : str | None
+    }
+    class CourierResponse <<Pydantic DTO>> {
+        + id : str
+        + name : str
+        + currentDistrict : str
+        + online : bool
+        + activeOrderId : int | None
+    }
+    class CourierStatusResponse <<Pydantic DTO>> {
+        + assignedOrderId : int | None
+    }
+    class AssignmentResponse <<Pydantic DTO>> {
+        + orderId : int
+        + courierId : str | None
+        + status : str
+    }
+    class JobResponse <<Pydantic DTO>> {
+        + courierId : str
+        + activeOrderId : int | None
+        + restaurantDistrict : str | None
+        + customerDistrict : str | None
+    }
+    class PickupResponse <<Pydantic DTO>> {
+        + courierId : str
+        + orderId : int
+        + status : str
+    }
+    class DeliverResponse <<Pydantic DTO>> {
+        + courierId : str
+        + orderId : int
+        + status : str
+        + currentDistrict : str
+        + nextAssignedOrderId : int | None
+    }
+    class HealthResponse <<Pydantic DTO>> {
+        + status : str
+        + service : str
+        + time : str
+    }
+    CourierResponse <|-- CourierStatusResponse
+}
+
+package "services.delivery.api.routes" {
+    class DeliveryRouter <<FastAPI Router>> {
+        - _service : DeliveryService
+        + __init__(service : DeliveryService) : None
+        + health() : HealthResponse
+        + list_couriers() : list[CourierResponse]
+        + login(body : LoginRequest) : CourierResponse
+        + go_online(courier_id : str) : CourierStatusResponse
+        + go_offline(courier_id : str) : CourierStatusResponse
+        + create_assignment(body : AssignmentRequest) : AssignmentResponse
+        + get_job(courier_id : str) : JobResponse
+        + pick_up(courier_id : str, order_id : int) : PickupResponse
+        + deliver(courier_id : str, order_id : int) : DeliverResponse
+    }
+
+    class ErrorMapper <<Pure Fabrication>> {
+        + STATUS_BY_ERROR : dict[type[DomainError], int]
+        + map_domain_error(request : Request, exc : DomainError) : JSONResponse
+    }
+
+    class RequestLogger <<Pure Fabrication>> {
+        - _log : logging.Logger
+        + log_request(request : Request, call_next : Callable[[Request], Awaitable[Response]]) : Response
+    }
+}
+
+package "services.delivery.main" {
+    class SystemClock {
+        + now() : datetime
+    }
+
+    class OffsetClock {
+        - _offset : timedelta
+        + __init__(start : datetime) : None
+        + now() : datetime
+    }
+
+    class DeliveryAppFactory <<Composition Root>> {
+        + {static} build_app() : FastAPI
+        + {static} create_app(service : DeliveryService) : FastAPI
+        + {static} make_clock(foodflow_time : str | None) : Clock
+    }
+}
+
+DeliveryRouter --> "1" DeliveryService : _service
+DeliveryRouter ..> LoginRequest : parses
+DeliveryRouter ..> AssignmentRequest : parses
+DeliveryRouter ..> CourierResponse : returns
+DeliveryRouter ..> CourierStatusResponse : returns
+DeliveryRouter ..> AssignmentResponse : returns
+DeliveryRouter ..> JobResponse : returns
+DeliveryRouter ..> PickupResponse : returns
+DeliveryRouter ..> DeliverResponse : returns
+DeliveryRouter ..> HealthResponse : returns
+ErrorMapper ..> DomainError : maps to 400 / 404 / 409 / 503
+SystemClock ..|> Clock
+OffsetClock ..|> Clock
+DeliveryAppFactory ..> DeliveryRouter : <<create>>
+DeliveryAppFactory ..> ErrorMapper : registers
+DeliveryAppFactory ..> RequestLogger : registers
+DeliveryAppFactory ..> DeliveryService : <<create>> and wires
+DeliveryAppFactory ..> OffsetClock : <<create>> if FOODFLOW_TIME is set
+DeliveryAppFactory ..> SystemClock : <<create>> otherwise
+
+note bottom of DeliveryRouter
+  **Thin API tier:** every route = parse (Pydantic) -> ONE DeliveryService call -> convert to a DTO.
+  No business rule, no SQL. Pydantic models are used for requests/responses ONLY, never stored.
+  Error codes documented per route (400 / 404 / 409 / 503) so they appear in /openapi.json (D3).
+end note
+
+note bottom of ErrorMapper
+  ValidationError -> 400, NotFoundError -> 404, ConflictError -> 409,
+  ServiceUnavailableError -> 503. One body for all: {"detail": "..."}.
+  Every refusal is logged to logs/delivery.log (F18).
+end note
+
+note bottom of DeliveryAppFactory
+  **Composition Root (SOLID DIP, dependency injection):** the ONLY place that names concrete classes.
+  Reads DB_PATH, SEED_DATA_DIR, LOG_PATH, ORDERING_URL, HTTP_TIMEOUT_SECONDS and FOODFLOW_TIME
+  (env vars), builds DeliveryDatabase -> Sqlite repositories -> HttpxOrderingGateway ->
+  CourierDispatcher -> DeliveryService -> FastAPI app. Start: uvicorn services.delivery.main:app --port 8003.
+end note
+
+@enduml
