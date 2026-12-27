@@ -28,6 +28,11 @@ This log records how AI tools were used under team direction during **Iteration 
 - **Kept:** Frozen dataclasses for `Money` (2-decimal `ROUND_HALF_UP`) and `OpeningHours` (same-day and overnight carry-over checks), `CatalogDatabase` + `SqliteRestaurantRepository` seeding `data/restaurants.json` only when `catalog.db` is empty, `RequestValidationError → 400` (`INVALID_REQUEST`) error handling, and per-request/refusal logging to `logs/catalog.log`.
 - **Changed / Rejected & Why:** Kept every class, attribute, and method signature 100% aligned with `i3-dcd-catalog.puml`; avoided ORM/Pydantic persistence and wrote explicit `?`-parameterised SQL with corruption detection (`DataAccessError` on damaged SQLite files or tampered rows); replaced verbose comprehensions with readable loops and added unchanged-state assertions across domain, DAL, and API tests.
 
+#### 5. Phase 1 & 2–3 — Ordering Service (`8002`) Python Domain Design, Business Rules, Cross-Service Gateways & `pytest` Suite (Gemini — Necip Toksöz)
+- **Asked:** PlantUML layout for the Ordering Python DCDs (`i3-dcd-ordering-domain-model`, `i3-dcd-ordering-domain-service`), cross-service DSDs (*Place Order*, *Accept Order + Delivery 503 Failure*), and updated *Order State Machine*; then idiomatic Python 3.12+ implementation of Ordering domain rules (`Customer`, `Cart`, `Order`, `OrderLine`, `DeliveryFeeCalculator`, `OrderingService`), `HttpxCatalogGateway` / `HttpxDeliveryGateway`, and fake-gateway / `MockTransport` `pytest` tests.
+- **Kept:** Preserved every persistence dataclass field in `services/ordering/domain/models.py` for zero conflict with Furkan's `sqlite3` DAL and FastAPI API, split `Order.validate_accept()` from `Order.accept()` so `OrderingService.accept_order` never writes `ordering.db` when Delivery returns `503` (Demo Step 6), and added bounded read-only `GET` retries only on `HttpxCatalogGateway`.
+- **Changed / Rejected & Why:** Kept business rules strictly inside plain Python domain classes with zero FastAPI, Pydantic, `sqlite3`, or `httpx` imports; isolated all remote HTTP transport and JSON error translation inside `services/ordering/dal/gateways.py`; rejected blind retries on `HttpxDeliveryGateway.request_assignment` (`POST /assignments`) to prevent duplicate dispatch attempts.
+
 ---
 
 ## Part 1 — Iteration 2 AI Usage Log
