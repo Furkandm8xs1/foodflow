@@ -1,5 +1,6 @@
 @startuml ssd-courier-online
 skinparam style strictuml
+title SSD 5 - Go Online / Offline (UC12) - Iteration 3
 actor Courier
 participant ":System" as S
 
@@ -8,10 +9,14 @@ S --> Courier : courier session active
 
 alt courier goes online [F12, F13, BR-15, BR-18]
   Courier -> S : goOnline()
-  opt FIFO waiting order queue is non-empty & courier has no active job [BR-15, BR-16]
+  alt FIFO waiting order queue is empty or courier already has a job
+    S --> Courier : courier status ONLINE (persisted)
+  else waiting queue non-empty & courier has no active job [BR-15, BR-16]
     note over S : assigns oldest waiting ACCEPTED/READY order to this courier
+    S --> Courier : courier status ONLINE with assigned waiting order (persisted)
+  else order data cannot be reached while assigning (Ordering service down) [NFR]
+    S --> Courier : "service unavailable" message (courier and queue unchanged, logged)
   end
-  S --> Courier : courier status ONLINE (and assigned waiting order if any, persisted)
 else courier goes offline [F12, BR-16, BR-18]
   Courier -> S : goOffline()
   alt courier has no active job [BR-16]

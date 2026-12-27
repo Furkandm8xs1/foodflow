@@ -1,14 +1,19 @@
 @startuml ssd-deliver-order
 skinparam style strictuml
+title SSD 3 - Deliver Order (UC13: Pick Up & Deliver) - Iteration 3
 actor Courier
 participant ":System" as S
 
 Courier -> S : loginCourier(courierId, pin)
-S --> Courier : courier session active (current district, online state)
+alt valid courierId & pin
+  S --> Courier : courier session active (current district, online state)
+else unknown courier / wrong pin
+  S --> Courier : refusal message (logged)
+end
 
 Courier -> S : viewCurrentJob()
 alt courier has an active job [F16]
-  S --> Courier : assigned order details (restaurant, delivery address, status)
+  S --> Courier : assigned order (restaurant district, delivery district)
 else no active job
   S --> Courier : no active delivery assigned
 end
@@ -18,6 +23,8 @@ alt order is assigned to this courier & status == READY [BR-14, BR-16]
   S --> Courier : Order #number PICKED_UP (persisted)
 else unassigned / assigned to another courier / status != READY
   S --> Courier : refusal message (state unchanged, logged)
+else order status cannot be reached (Ordering service down) [NFR]
+  S --> Courier : "service unavailable" message (order stays READY, courier job unchanged, logged)
 end
 
 Courier -> S : deliverOrder(orderNumber)
@@ -28,5 +35,7 @@ alt order is assigned to this courier & status == PICKED_UP [BR-14, BR-15, BR-16
   S --> Courier : Order #number DELIVERED (district updated to delivery district, next job if any, persisted)
 else assigned to another courier or status != PICKED_UP
   S --> Courier : refusal message (state unchanged, logged)
+else order status cannot be reached (Ordering service down) [NFR]
+  S --> Courier : "service unavailable" message (courier keeps the job, order stays PICKED_UP, logged)
 end
 @enduml
