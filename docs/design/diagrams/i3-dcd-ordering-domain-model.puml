@@ -1,0 +1,253 @@
+@startuml i3-dcd-ordering-domain-model
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam packageStyle rectangle
+skinparam nodesep 25
+skinparam ranksep 35
+set separator none
+
+title FoodFlow Iteration 3 — Ordering Service (Port 8002) DCD Part 1a: Domain Models, Value Objects & Errors (D4 — Python 3.12+)
+
+package "services.ordering.domain.errors" {
+    class DomainError {
+        + message : str
+        + code : str
+        + __init__(message : str, code : str | None = None) : None
+    }
+    class ValidationError
+    class NotFoundError
+    class ConflictError
+    class ServiceUnavailableError
+
+    DomainError <|-- ValidationError
+    DomainError <|-- NotFoundError
+    DomainError <|-- ConflictError
+    DomainError <|-- ServiceUnavailableError
+}
+
+package "services.ordering.domain.models" {
+    enum OrderStatus <<enumeration>> {
+        PLACED
+        ACCEPTED
+        READY
+        PICKED_UP
+        DELIVERED
+        REJECTED
+        CANCELLED
+        + is_terminal() : bool
+    }
+
+    class Money <<frozen dataclass>> {
+        + amount : Decimal
+        + {static} zero() : Money
+        + {static} of(value : Decimal | str | int | float) : Money
+        + {static} positive(value : Decimal | str | int | float, field : str) : Money
+        + {static} non_negative(value : Decimal | str | int | float, field : str) : Money
+        + add(other : Money) : Money
+        + multiply(quantity : int) : Money
+        + format_decimal() : str
+    }
+
+    class DeliveryAddress <<frozen dataclass>> {
+        + district : str
+        + street : str
+    }
+
+    class Customer {
+        - _id : int | None
+        - _name : str
+        - _email : str
+        - _address : DeliveryAddress
+        + __init__(name : str, email : str, address : DeliveryAddress, customer_id : int | None = None) : None
+        + id : int | None <<property>>
+        + name : str <<property>>
+        + email : str <<property>>
+        + address : DeliveryAddress <<property>>
+        + with_id(customer_id : int) : Customer
+        - {static} _require_valid_email(email : str) : str
+    }
+
+    class CartLine <<frozen dataclass>> {
+        + {static} MIN_QUANTITY : int = 1
+        + {static} MAX_QUANTITY : int = 20
+        + item_id : str
+        + quantity : int
+        + {static} require_valid_quantity(quantity : int) : int
+    }
+
+    class Cart {
+        - _customer_id : int
+        - _restaurant_id : str | None
+        - _restaurant_name : str | None
+        - _restaurant_district : str | None
+        - _lines : dict[str, CartLine]
+        + __init__(customer_id : int, restaurant_id : str | None = None, restaurant_name : str | None = None, restaurant_district : str | None = None, lines : list[CartLine] | None = None) : None
+        + customer_id : int <<property>>
+        + restaurant_id : str | None <<property>>
+        + restaurant_name : str | None <<property>>
+        + restaurant_district : str | None <<property>>
+        + lines : list[CartLine] <<property>>
+        + is_empty : bool <<property>>
+        + add_item(rest_id : str, rest_name : str, rest_district : str, item_id : str, qty : int) : None
+        + change_quantity(item_id : str, new_quantity : int) : None
+        + remove_item(item_id : str) : None
+        + clear() : None
+    }
+
+    class OrderLine <<frozen dataclass>> {
+        + item_id : str
+        + item_name : str
+        + unit_price : Money
+        + quantity : int
+        + line_total : Money
+        + {static} snapshot_of(item_id : str, name : str, unit_price : Money, qty : int) : OrderLine
+    }
+
+    class Order {
+        - _id : int
+        - _status : OrderStatus
+        - _customer_id : int
+        - _customer_email : str
+        - _customer_district : str
+        - _delivery_street : str
+        - _restaurant_id : str
+        - _restaurant_name : str
+        - _restaurant_district : str
+        - _lines : tuple[OrderLine, ...]
+        - _subtotal : Money
+        - _delivery_fee : Money
+        - _total : Money
+        - _prep_minutes : int | None
+        - _rejection_reason : str | None
+        - _assigned_courier_id : str | None
+        + {static} place(order_id : int, customer : Customer, rest_id : str, rest_name : str, rest_district : str, lines : list[OrderLine], delivery_fee : Money) : Order
+        + {static} restore(order_id : int, status : OrderStatus, customer_id : int, customer_email : str, customer_district : str, delivery_street : str, rest_id : str, rest_name : str, rest_district : str, lines : list[OrderLine], subtotal : Money, delivery_fee : Money, total : Money, prep_minutes : int | None, rejection_reason : str | None, assigned_courier_id : str | None) : Order
+        + id : int <<property>>
+        + status : OrderStatus <<property>>
+        + customer_id : int <<property>>
+        + customer_email : str <<property>>
+        + customer_district : str <<property>>
+        + delivery_street : str <<property>>
+        + restaurant_id : str <<property>>
+        + restaurant_name : str <<property>>
+        + restaurant_district : str <<property>>
+        + lines : tuple[OrderLine, ...] <<property>>
+        + subtotal : Money <<property>>
+        + delivery_fee : Money <<property>>
+        + total : Money <<property>>
+        + prep_minutes : int | None <<property>>
+        + rejection_reason : str | None <<property>>
+        + assigned_courier_id : str | None <<property>>
+        + belongs_to_restaurant(restaurant_id : str) : bool
+        + belongs_to_customer(customer_id : int | None, email : str | None) : bool
+        + is_assigned_to_courier(courier_id : str) : bool
+        + validate_accept(prep_minutes : int, restaurant_id : str | None = None) : None
+        + accept(prep_minutes : int, assigned_courier_id : str | None = None) : None
+        + reject(reason : str, restaurant_id : str | None = None) : None
+        + cancel(customer_id : int | None = None, email : str | None = None) : None
+        + mark_ready(restaurant_id : str | None = None) : None
+        + assign_courier(courier_id : str) : None
+        + mark_picked_up(courier_id : str) : None
+        + mark_delivered(courier_id : str) : None
+    }
+
+    class CatalogMenuItem <<frozen dataclass>> {
+        + item_id : str
+        + name : str
+        + category : str
+        + price : Money
+        + available : bool
+    }
+
+    class CatalogItemSnapshot <<frozen dataclass>> {
+        + restaurant_id : str
+        + restaurant_name : str
+        + restaurant_district : str
+        + minimum_basket : Money
+        + restaurant_open : bool
+        + item : CatalogMenuItem
+    }
+
+    class CatalogRestaurantMenu <<frozen dataclass>> {
+        + restaurant_id : str
+        + restaurant_name : str
+        + district : str
+        + minimum_basket : Money
+        + open : bool
+        + items : dict[str, CatalogMenuItem]
+    }
+
+    class CourierAssignment <<frozen dataclass>> {
+        + order_id : int
+        + courier_id : str | None
+        + status : str
+    }
+
+    class CartLineView <<frozen dataclass>> {
+        + item_id : str
+        + item_name : str
+        + unit_price : Money
+        + quantity : int
+        + line_total : Money
+        + available : bool
+    }
+
+    class CartView <<frozen dataclass>> {
+        + customer_id : int
+        + restaurant_id : str | None
+        + restaurant_name : str | None
+        + restaurant_district : str | None
+        + minimum_basket : Money | None
+        + lines : tuple[CartLineView, ...]
+        + subtotal : Money
+        + delivery_fee : Money
+        + total : Money
+        + {static} empty(customer_id : int) : CartView
+    }
+}
+
+' Stacked vertical layout so Order stays centered and nothing clips at 100% zoom
+ValidationError -[hidden]down- Customer
+Customer -[hidden]right- Cart
+Customer --> DeliveryAddress : - _address
+Cart --> CartLine : - _lines
+
+DeliveryAddress -[hidden]down- Order
+CartLine -[hidden]down- Order
+
+Order --> OrderStatus : - _status
+Order --> OrderLine : - _lines
+Order --> Money : - _subtotal / _fee / _total
+OrderLine --> Money : + unit_price / line_total
+
+OrderStatus -[hidden]down- CatalogRestaurantMenu
+OrderLine -[hidden]down- CatalogItemSnapshot
+OrderLine -[hidden]left- CartView
+
+CatalogItemSnapshot --> CatalogMenuItem : + item
+CatalogRestaurantMenu --> CatalogMenuItem : + items
+CatalogMenuItem --> Money : + price
+CatalogItemSnapshot --> Money : + minimum_basket
+CartView --> CartLineView : + lines
+CartView --> Money : + subtotal / delivery_fee / total
+CatalogItemSnapshot -[hidden]right- CourierAssignment
+
+note left of Order
+  **GRASP Information Expert & SOLID SRP:**
+  Sole authority over OrderStatus (BR-13, BR-14):
+  - validate_accept() checks PLACED + 5..90 min
+    in memory BEFORE calling Delivery (no half-save).
+  - OrderLine stores immutable price/name snapshots
+    (BR-7, BR-17), independent of Catalog edits.
+  - restore() matches ordering.db orders row directly.
+end note
+
+note top of Cart
+  **GRASP Information Expert (BR-1, BR-2, BR-3):**
+  Stores item_id + quantity only (never caches live
+  Catalog prices in ordering.db). Enforces single-
+  restaurant rule and 1..20 quantity bounds.
+end note
+@enduml
