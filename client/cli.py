@@ -23,6 +23,14 @@ CUSTOMER = "customer"
 OWNER = "owner"
 COURIER = "courier"
 
+BANNER = r"""
+ _____                 _ _____ _
+|  ___|__   ___   __| |  ___| | _____      __
+| |_ / _ \ / _ \ / _` | |_  | |/ _ \ \ /\ / /
+|  _| (_) | (_) | (_| |  _| | | (_) \ V  V /
+|_|  \___/ \___/ \__,_|_|   |_|\___/ \_/\_/
+"""
+
 HELP_TEXT = """\
 Commands for everyone:
   restaurants [--cuisine NAME] [--district NAME] | menu RESTAURANT_ID | couriers
@@ -88,6 +96,7 @@ class ConsoleClient:
         return "> "
 
     def run(self) -> None:
+        print(BANNER)
         print("FoodFlow — type 'help' for commands.")
         while self.running:
             try:
