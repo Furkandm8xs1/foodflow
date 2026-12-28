@@ -8,59 +8,81 @@ skinparam nodesep 35
 skinparam ranksep 45
 set separator none
 
-title FoodFlow Iteration 3 — Ordering Service (Port 8002) DCD Part 1b: Service, Fee Calculator, Ports & HTTP Gateways (D4 — Python 3.12+)
+title FoodFlow Iteration 3 — Ordering Service (Port 8002) DCD Part 1b: Service, Fee Calculator, Ports & HTTP Gateways (D4 — Synced with Python 3.12+ Code)
 
 package "services.ordering.domain.ports" {
-    interface Clock <<interface>> {
+    interface Clock <<Protocol>> {
         + now() : datetime
     }
 
-    interface CustomerRepository <<interface>> {
+    interface CustomerRepository <<Protocol>> {
         + find_by_id(customer_id : int) : Customer | None
         + find_by_email(email : str) : Customer | None
         + exists_by_email(email : str) : bool
         + create(customer : Customer) : Customer
     }
 
-    interface CartRepository <<interface>> {
+    interface CartRepository <<Protocol>> {
         + find_by_customer_id(customer_id : int) : Cart | None
         + save(cart : Cart) : None
         + clear(customer_id : int) : None
     }
 
-    interface OrderRepository <<interface>> {
+    interface OrderRepository <<Protocol>> {
         + find_by_id(order_id : int) : Order | None
         + find_by_customer_id(customer_id : int) : list[Order]
-        + find_by_restaurant_id(restaurant_id : str, status : OrderStatus | None) : list[Order]
+        + find_by_restaurant_id(restaurant_id : str, status : OrderStatus | None = None) : list[Order]
         + next_order_id() : int
         + save(order : Order) : None
         + save_order_and_clear_cart(order : Order, customer_id : int) : None
     }
 
-    interface DistrictRepository <<interface>> {
+    interface DistrictRepository <<Protocol>> {
         + is_known_district(name : str) : bool
         + canonical_name(name : str) : str | None
         + distance_km(from_district : str, to_district : str) : float
     }
 
-    interface CatalogGateway <<interface>> {
-        + get_item(item_id : str) : CatalogItemSnapshot
-        + get_restaurant_menu(restaurant_id : str) : CatalogRestaurantMenu
+    interface CatalogGateway <<Protocol>> {
+        + get_item_with_restaurant(item_id : str) : CatalogItemSnapshot
+        + get_restaurant_menu(restaurant_id : str) : CatalogMenuSnapshot
+        + is_restaurant_open(restaurant_id : str, at : datetime | None = None) : bool
     }
 
-    interface DeliveryGateway <<interface>> {
-        + request_assignment(order_id : int, restaurant_district : str, customer_district : str) : CourierAssignment
+    interface DeliveryGateway <<Protocol>> {
+        + request_assignment(order_id : int, restaurant_district : str, customer_district : str) : AssignmentResult
+    }
+
+    interface OrderingUseCases <<Protocol>> {
+        + register_customer(name : str, email : str, district : str, street : str) : Customer
+        + login_customer(email : str) : Customer
+        + add_cart_item(customer_id : int, item_id : str, quantity : int) : CartSummary
+        + get_cart(customer_id : int) : CartSummary
+        + update_cart_item(customer_id : int, item_id : str, quantity : int) : CartSummary
+        + remove_cart_item(customer_id : int, item_id : str) : CartSummary
+        + clear_cart(customer_id : int) : CartSummary
+        + place_order(customer_id : int) : Order
+        + list_customer_orders(customer_id : int) : list[Order]
+        + get_order(order_id : int) : Order
+        + cancel_order(order_id : int, customer_id : int | None = None, customer_email : str | None = None) : Order
+        + list_restaurant_orders(restaurant_id : str, status : OrderStatus | None = None) : list[Order]
+        + accept_order(order_id : int, prep_minutes : int, restaurant_id : str | None = None) : Order
+        + reject_order(order_id : int, reason : str, restaurant_id : str | None = None) : Order
+        + mark_ready(order_id : int, restaurant_id : str | None = None) : Order
+        + mark_picked_up(order_id : int, courier_id : str) : Order
+        + mark_delivered(order_id : int, courier_id : str) : Order
+        + assign_courier(order_id : int, courier_id : str) : Order
     }
 }
 
 package "services.ordering.domain.fee" {
     class DeliveryFeeCalculator <<Pure Fabrication>> {
-        + {static} BASE_FEE : Money = 15.00
-        + {static} PER_STARTED_KM_FEE : Money = 7.00
+        + {static} BASE_FEE : Decimal = 15.00
+        + {static} PER_STARTED_KM_FEE : Decimal = 7.00
         - _districts : DistrictRepository
         + __init__(districts : DistrictRepository) : None
-        + calculate_fee(restaurant_district : str, delivery_district : str) : Money
-        + started_kilometres(distance_km : float) : int
+        + calculate_fee(restaurant_district : str, delivery_district : str) : Decimal
+        + {static} started_kilometres(distance_km : float) : int
     }
 }
 
@@ -70,58 +92,61 @@ package "services.ordering.domain.service" {
         - _carts : CartRepository
         - _orders : OrderRepository
         - _districts : DistrictRepository
-        - _fee_calculator : DeliveryFeeCalculator
         - _catalog : CatalogGateway
         - _delivery : DeliveryGateway
         - _clock : Clock
-        + __init__(customers : CustomerRepository, carts : CartRepository, orders : OrderRepository, districts : DistrictRepository, fee_calculator : DeliveryFeeCalculator, catalog : CatalogGateway, delivery : DeliveryGateway, clock : Clock) : None
-        + current_time() : datetime
+        - _fee_calculator : DeliveryFeeCalculator
+        + __init__(customers : CustomerRepository, carts : CartRepository, orders : OrderRepository, districts : DistrictRepository, catalog_gateway : CatalogGateway, delivery_gateway : DeliveryGateway, clock : Clock, fee_calculator : DeliveryFeeCalculator | None = None) : None
         + register_customer(name : str, email : str, district : str, street : str) : Customer
         + login_customer(email : str) : Customer
-        + add_cart_item(customer_id : int, item_id : str, quantity : int) : CartView
-        + get_cart(customer_id : int) : CartView
-        + update_cart_item(customer_id : int, item_id : str, quantity : int) : CartView
-        + remove_cart_item(customer_id : int, item_id : str) : CartView
-        + clear_cart(customer_id : int) : CartView
+        + add_cart_item(customer_id : int, item_id : str, quantity : int) : CartSummary
+        + get_cart(customer_id : int) : CartSummary
+        + update_cart_item(customer_id : int, item_id : str, quantity : int) : CartSummary
+        + remove_cart_item(customer_id : int, item_id : str) : CartSummary
+        + clear_cart(customer_id : int) : CartSummary
         + place_order(customer_id : int) : Order
         + list_customer_orders(customer_id : int) : list[Order]
         + get_order(order_id : int) : Order
-        + cancel_order(order_id : int, customer_id : int | None = None, customer_email : str | None = None) : Order
         + list_restaurant_orders(restaurant_id : str, status : OrderStatus | None = None) : list[Order]
+        + cancel_order(order_id : int, customer_id : int | None = None, customer_email : str | None = None) : Order
         + accept_order(order_id : int, prep_minutes : int, restaurant_id : str | None = None) : Order
         + reject_order(order_id : int, reason : str, restaurant_id : str | None = None) : Order
-        + mark_order_ready(order_id : int, restaurant_id : str | None = None) : Order
-        + mark_order_picked_up(order_id : int, courier_id : str) : Order
-        + mark_order_delivered(order_id : int, courier_id : str) : Order
+        + mark_ready(order_id : int, restaurant_id : str | None = None) : Order
+        + mark_picked_up(order_id : int, courier_id : str) : Order
+        + mark_delivered(order_id : int, courier_id : str) : Order
         + assign_courier(order_id : int, courier_id : str) : Order
         - _require_customer(customer_id : int) : Customer
         - _require_order(order_id : int) : Order
-        - _build_cart_view(customer : Customer, cart : Cart | None) : CartView
+        - _build_cart_summary(customer : Customer, cart : Cart | None) : CartSummary
     }
 }
 
-package "services.ordering.dal" {
+package "services.ordering.dal.gateways" {
     class HttpxCatalogGateway <<Adapter>> {
         - _base_url : str
         - _timeout : float
         - _max_retries : int = 2
         - _retry_delays : tuple[float, ...] = (0.1, 0.2)
-        - _client : httpx.Client | None
-        + __init__(base_url : str, timeout : float = 3.0, max_retries : int = 2, client : httpx.Client | None = None) : None
-        + get_item(item_id : str) : CatalogItemSnapshot
-        + get_restaurant_menu(restaurant_id : str) : CatalogRestaurantMenu
-        - _get_with_retry(path : str) : httpx.Response
+        - _injected_client : httpx.Client | None
+        + __init__(base_url : str, timeout_seconds : float = 3.0, max_retries : int = 2, retry_delays : tuple[float, ...] = (0.1, 0.2), client : httpx.Client | None = None) : None
+        + get_item_with_restaurant(item_id : str) : CatalogItemSnapshot
+        + get_restaurant_menu(restaurant_id : str) : CatalogMenuSnapshot
+        + is_restaurant_open(restaurant_id : str, at : datetime | None = None) : bool
+        - _get_with_retry(path : str, params : dict[str, str] | None = None) : httpx.Response
+        - _send_get(path : str, params : dict[str, str] | None = None) : httpx.Response
     }
 
     class HttpxDeliveryGateway <<Adapter>> {
         - _base_url : str
         - _timeout : float
-        - _client : httpx.Client | None
-        + __init__(base_url : str, timeout : float = 3.0, client : httpx.Client | None = None) : None
-        + request_assignment(order_id : int, restaurant_district : str, customer_district : str) : CourierAssignment
+        - _injected_client : httpx.Client | None
+        + __init__(base_url : str, timeout_seconds : float = 3.0, client : httpx.Client | None = None) : None
+        + request_assignment(order_id : int, restaurant_district : str, customer_district : str) : AssignmentResult
+        - _send_post(path : str, payload : dict[str, object]) : httpx.Response
     }
 }
 
+OrderingUseCases <|.. OrderingService
 DeliveryFeeCalculator --> DistrictRepository : - _districts
 OrderingService --> CustomerRepository : - _customers
 OrderingService --> CartRepository : - _carts
@@ -135,9 +160,19 @@ OrderingService --> Clock : - _clock
 CatalogGateway <|.. HttpxCatalogGateway
 DeliveryGateway <|.. HttpxDeliveryGateway
 
+' Two-row layout inside ports so the diagram stays compact and unclipped at 100% zoom
+OrderingUseCases -[hidden]right- CustomerRepository
+CustomerRepository -[hidden]right- CartRepository
+CartRepository -[hidden]right- Clock
+
+OrderingUseCases -[hidden]down- OrderRepository
+CustomerRepository -[hidden]down- DistrictRepository
+CartRepository -[hidden]down- CatalogGateway
+Clock -[hidden]down- DeliveryGateway
+
 note right of OrderingService
   **GRASP Controller & Low Coupling; SOLID DIP:**
-  - Receives every Ordering use case from OrderingRouter.
+  - Implements OrderingUseCases called by the thin FastAPI router.
   - Enforces validate-first -> remote HTTP call -> local DB commit
     so a 503 from Catalog or Delivery never half-saves ordering.db.
   - Depends solely on domain Protocols (tested with fakes).
@@ -145,14 +180,14 @@ end note
 
 note bottom of HttpxCatalogGateway
   **GRASP Protected Variations & Indirection (Anti-Corruption Layer):**
-  - Only layer importing httpx; translates transport/5xx errors
-    into ServiceUnavailableError (503) and 404/409 into DomainError.
+  - Only module in Ordering importing httpx; translates transport/5xx
+    errors into ServiceUnavailableError (503) and 400/404/409 into DomainError.
   - Bounded retry (max 2 retries, 0.1s/0.2s backoff) ONLY on
     idempotent GET calls to Catalog (optional bonus).
   - HttpxDeliveryGateway NEVER blindly retries POST /assignments.
 end note
 
-note left of DeliveryFeeCalculator
+note bottom of DeliveryFeeCalculator
   **GRASP Pure Fabrication & SOLID OCP (BR-12):**
   15.00 TL + 7.00 TL * ceil(distance_km).
   Isolates fee calculation from Cart and Order.

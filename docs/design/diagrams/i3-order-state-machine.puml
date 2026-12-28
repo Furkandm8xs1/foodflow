@@ -35,9 +35,9 @@ state PICKED_UP : Courier en route to customer district
 
 PICKED_UP --> DELIVERED : POST /orders/{id}/delivered {courierId}\n[called by Delivery 8003 after BR-16 check;\ncourierId == assigned_courier_id]\n/ Ordering returns customerDistrict -> Delivery frees courier (BR-15)
 
-state REJECTED #FEE2E2 : Terminal state (is_terminal() == True)\nrejection_reason recorded
-state CANCELLED #FEE2E2 : Terminal state (is_terminal() == True)\nNo further transitions allowed (409 Conflict)
-state DELIVERED #DCFCE7 : Terminal state (is_terminal() == True)\nNo further transitions allowed (409 Conflict)
+state REJECTED #FEE2E2 : Terminal state (is_terminal == True)\nrejection_reason recorded
+state CANCELLED #FEE2E2 : Terminal state (is_terminal == True)\nNo further transitions allowed (409 Conflict)
+state DELIVERED #DCFCE7 : Terminal state (is_terminal == True)\nNo further transitions allowed (409 Conflict)
 
 REJECTED --> [*]
 CANCELLED --> [*]
