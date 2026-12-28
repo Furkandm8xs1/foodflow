@@ -10,7 +10,7 @@ skinparam maxMessageSize 400
 title FoodFlow Iteration 3 — Design Sequence Diagram (D5): Add to Cart & Place Order (Ordering 8002 -> Catalog 8001)
 
 participant "client : ConsoleClient" as client
-participant "router : OrderingRouter" as router
+participant "router : FastAPI Router" as router
 participant "service : OrderingService" as service
 participant "customers : CustomerRepository" as customers
 participant "carts : CartRepository" as carts
@@ -21,7 +21,7 @@ participant "feeCalc : DeliveryFeeCalculator" as fee
 participant "orders : OrderRepository" as orders
 
 note over router
-  **API tier (SOLID SRP):** parses camelCase DTOs, calls ONE OrderingService method,
+  **API tier (SOLID SRP):** parses camelCase DTOs, calls ONE OrderingUseCases method,
   logs request/refusal to logs/ordering.log, and maps DomainError -> 400 / 404 / 409 / 503.
 end note
 
@@ -29,21 +29,21 @@ end note
 
 client -> router : POST /customers/{id}/cart/items {"itemId": "R01-01", "quantity": 2}
 activate router
-router -> service : add_cart_item(customer_id : int, item_id : str, quantity : int) : CartView
+router -> service : add_cart_item(customer_id : int, item_id : str, quantity : int) : CartSummary
 activate service
 
 service -> customers : find_by_id(customer_id : int) : Customer | None
 customers --> service : customer
 note right of service : Validates customer exists (404) & 1 <= quantity <= 20 (BR-1, 400) before remote call.
 
-service -> catalog : get_item(item_id : str) : CatalogItemSnapshot
+service -> catalog : get_item_with_restaurant(item_id : str) : CatalogItemSnapshot
 activate catalog
 catalog -> csvc : GET /items/R01-01  (timeout 3.0s; bounded GET retry max 2x)
 alt Catalog unreachable / timeout  [503]
-    csvc --x catalog : TransportError / TimeoutException
+    csvc --x catalog : httpx.HTTPError
     catalog --> service : raise ServiceUnavailableError("Catalog service is unavailable")
     service --> router : propagate ServiceUnavailableError (ordering.db untouched)
-    router --> client : 503 {"detail": "Catalog service is unavailable", "code": "SERVICE_UNAVAILABLE"}
+    router --> client : 503 {"detail": "Catalog service is unavailable...", "code": "CATALOG_UNAVAILABLE"}
 else Catalog answers 404 (unknown item)
     csvc --> catalog : 404 {"detail": "Unknown menu item"}
     catalog --> service : raise NotFoundError
@@ -55,11 +55,11 @@ else Catalog answers 200 ItemWithRestaurantResponse
     deactivate catalog
 
     alt !snapshot.restaurant_open  [BR-10: restaurant closed]
-        service --> router : raise ConflictError("Restaurant is currently closed")
-        router --> client : 409 {"detail": "Restaurant is currently closed", "code": "CONFLICT"}
-    else !snapshot.item.available  [BR-17: item unavailable]
-        service --> router : raise ConflictError("Item is currently unavailable")
-        router --> client : 409 {"detail": "Item is currently unavailable", "code": "CONFLICT"}
+        service --> router : raise ConflictError("... is currently closed", code="RESTAURANT_CLOSED")
+        router --> client : 409 {"detail": "...", "code": "RESTAURANT_CLOSED"}
+    else !snapshot.available  [BR-17: item unavailable]
+        service --> router : raise ConflictError("... is currently unavailable", code="ITEM_UNAVAILABLE")
+        router --> client : 409 {"detail": "...", "code": "ITEM_UNAVAILABLE"}
     else open & available
         service -> carts : find_by_customer_id(customer_id : int) : Cart | None
         carts --> service : cart (or new empty Cart)
@@ -69,9 +69,9 @@ else Catalog answers 200 ItemWithRestaurantResponse
           Refuses item from a second restaurant (409) or summed qty > 20 (400).
         end note
         service -> carts : save(cart : Cart) : None
-        service -> fee : calculate_fee(restaurant_district : str, customer.address.district : str) : Money
-        fee --> service : delivery_fee (e.g. 29.00 TL, BR-12)
-        service --> router : CartView (live prices, subtotal, delivery_fee, total)
+        service -> fee : calculate_fee(restaurant_district : str, customer.address.district : str) : Decimal
+        fee --> service : delivery_fee (e.g. Decimal("29.00"), BR-12)
+        service --> router : CartSummary (live prices, subtotal, delivery_fee, total)
         router --> client : 200 CartResponse
     end
 end
@@ -91,29 +91,29 @@ service -> carts : find_by_customer_id(customer_id : int) : Cart | None
 carts --> service : cart
 
 alt cart is None or cart.is_empty  [BR-4: empty cart]
-    service --> router : raise ConflictError("Cart is empty")
-    router --> client : 409 {"detail": "Cart is empty", "code": "CONFLICT"}
+    service --> router : raise ConflictError("Your cart is empty...", code="EMPTY_CART")
+    router --> client : 409 {"detail": "Your cart is empty...", "code": "EMPTY_CART"}
 else non-empty cart
-    service -> catalog : get_restaurant_menu(cart.restaurant_id : str) : CatalogRestaurantMenu
+    service -> catalog : get_restaurant_menu(cart.restaurant_id : str) : CatalogMenuSnapshot
     activate catalog
     catalog -> csvc : GET /restaurants/R01/menu  (timeout 3.0s; bounded GET retry max 2x)
     alt Catalog unreachable / timeout  [503 — no order created, cart unchanged]
-        csvc --x catalog : TransportError / TimeoutException
+        csvc --x catalog : httpx.HTTPError
         catalog --> service : raise ServiceUnavailableError("Catalog service is unavailable")
         service --> router : propagate ServiceUnavailableError
-        router --> client : 503 {"detail": "Catalog service is unavailable", "code": "SERVICE_UNAVAILABLE"}
+        router --> client : 503 {"detail": "Catalog service is unavailable...", "code": "CATALOG_UNAVAILABLE"}
     else Catalog answers 200 RestaurantMenuResponse
         csvc --> catalog : 200 {"open": true, "minimumBasket": "150.00", "items": [...]}
-        catalog --> service : live_menu : CatalogRestaurantMenu
+        catalog --> service : live_menu : CatalogMenuSnapshot
         deactivate catalog
 
-        alt !live_menu.open or any cart item unavailable  [BR-10 / BR-17]
+        alt !live_menu.restaurant_open or any cart item unavailable  [BR-10 / BR-17]
             service --> router : raise ConflictError("Restaurant closed or item unavailable")
-            router --> client : 409 {"detail": "...", "code": "CONFLICT"}
+            router --> client : 409 {"detail": "...", "code": "RESTAURANT_CLOSED / ITEM_UNAVAILABLE"}
         else all items live & open
-            loop for each line in cart.lines
+            loop for each entry in cart.items
                 create participant "ol : OrderLine" as ol
-                service -> ol : <<create>> OrderLine.snapshot_of(item_id, live.name, live.price, line.quantity)
+                service -> ol : <<create>> OrderLine.snapshot_of(item_id, live.name, live.price, entry.quantity)
                 note right of ol
                   **BR-7 & BR-17 Snapshot:**
                   Copies live name & price at checkout;
@@ -122,11 +122,11 @@ else non-empty cart
             end
 
             alt subtotal < live_menu.minimum_basket  [BR-11: below minimum basket]
-                service --> router : raise ValidationError("Subtotal below minimum basket")
-                router --> client : 400 {"detail": "...", "code": "VALIDATION_ERROR"}
+                service --> router : raise ValidationError("Cart subtotal ... below minimum basket", code="BELOW_MINIMUM_BASKET")
+                router --> client : 400 {"detail": "...", "code": "BELOW_MINIMUM_BASKET"}
             else subtotal >= live_menu.minimum_basket
-                service -> fee : calculate_fee(live_menu.district : str, customer.address.district : str) : Money
-                fee --> service : delivery_fee : Money (BR-12, fixed at placement)
+                service -> fee : calculate_fee(live_menu.restaurant_district : str, customer.address.district : str) : Decimal
+                fee --> service : delivery_fee : Decimal (BR-12, fixed at placement)
                 service -> orders : next_order_id() : int
                 orders --> service : order_id (e.g. 1001, BR-6)
                 create participant "order : Order" as ord
