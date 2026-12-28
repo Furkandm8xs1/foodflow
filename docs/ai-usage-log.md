@@ -39,6 +39,11 @@ This log records how AI tools were used under team direction during **Iteration 
 - **Kept:** Preserved every persistence dataclass field in `services/ordering/domain/models.py` for zero conflict with Furkan's `sqlite3` DAL and FastAPI API, split `Order.validate_accept()` from `Order.accept()` so `OrderingService.accept_order` never writes `ordering.db` when Delivery returns `503` (Demo Step 6), and added bounded read-only `GET` retries only on `HttpxCatalogGateway`.
 - **Changed / Rejected & Why:** Kept business rules strictly inside plain Python domain classes with zero FastAPI, Pydantic, `sqlite3`, or `httpx` imports; isolated all remote HTTP transport and JSON error translation inside `services/ordering/dal/gateways.py`; rejected blind retries on `HttpxDeliveryGateway.request_assignment` (`POST /assignments`) to prevent duplicate dispatch attempts.
 
+#### 6. Phase 4 — D1 Analysis Updates (Vision, Use Cases, Conceptual Domain Model), Ordering DCD/DSD Sync & Report Design Decisions (Gemini — Necip Toksöz)
+- **Asked:** Updating the Iteration 2 analysis artifacts (`docs/analysis/vision.md`, `use-cases.md`, `domain-model.md`, and their PlantUML diagrams) with Iteration 3 change logs and `503` service-down extensions, auditing our Phase 1 Ordering DCD/DSD diagrams line-by-line against the final merged Python code (`models.py`, `ports.py`, `fee.py`, `service.py`, `gateways.py`), and structuring the Iteration 3 Design Decisions & Design Changes document (`docs/design/i3-design-decisions.md`) for D8 `I3-report.pdf`.
+- **Kept:** Single-source PlantUML PNG links in Markdown (matching Ediz's `ssds-and-contracts.md`), bounded-context grouping in the conceptual Domain Model, explicit `503` no-half-save extensions in UC5/UC10/UC13, and exact class/method synchronization (`CartItemEntry`, `CartSummary`, `CatalogMenuSnapshot`, `AssignmentResult`, `OrderingUseCases`, `Decimal` + `quantize_money`).
+- **Changed / Rejected & Why:** Kept the conceptual Domain Model strictly conceptual with zero operations, zero Python types, and zero software/API/gateway classes; relabeled out-of-scope `UC14`/`UC15` from `(I3)` to `(Future)` to match the Iteration 3 brief; verified every rendered PNG visually at 100% zoom to prevent text clipping.
+
 ---
 
 ## Part 1 — Iteration 2 AI Usage Log
