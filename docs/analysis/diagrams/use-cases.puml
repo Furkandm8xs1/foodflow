@@ -1,30 +1,35 @@
 @startuml use-cases
 left to right direction
 skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+
+title FoodFlow Platform — Whole-Product Use-Case Diagram (Iteration 3)
 
 actor "Customer" as Customer
 actor "Restaurant Owner" as Owner
 actor "Courier" as Courier
 
-rectangle "FoodFlow Platform" {
-  usecase "★ UC1: Identify Customer" as UC1
-  usecase "★ UC2: Browse & Filter Restaurants" as UC2
-  usecase "★ UC3: View Menu" as UC3
-  usecase "★ UC4: Manage Cart" as UC4
-  usecase "★ UC5: Place Order" as UC5
-  usecase "★ UC6: Cancel Order" as UC6
-  usecase "★ UC7: Track Customer Orders" as UC7
+rectangle "FoodFlow Platform (Catalog · Ordering · Delivery)" {
+  usecase "[Active] UC1: Identify Customer" as UC1
+  usecase "[Active] UC2: Browse & Filter Restaurants" as UC2
+  usecase "[Active] UC3: View Menu" as UC3
+  usecase "[Active] UC4: Manage Cart" as UC4
+  usecase "[Active] UC5: Place Order" as UC5
+  usecase "[Active] UC6: Cancel Order" as UC6
+  usecase "[Active] UC7: Track Customer Orders" as UC7
 
-  usecase "★ UC8: Identify Restaurant Owner" as UC8
-  usecase "★ UC9: Manage Menu" as UC9
-  usecase "★ UC10: Process Order\n(Accept / Reject / Ready)" as UC10
+  usecase "[Active] UC8: Identify Restaurant Owner" as UC8
+  usecase "[Active] UC9: Manage Menu" as UC9
+  usecase "[Active] UC10: Process Order\n(Accept / Reject / Ready)" as UC10
 
-  usecase "★ UC11: Identify Courier" as UC11
-  usecase "★ UC12: Go Online / Offline" as UC12
-  usecase "★ UC13: Deliver Order\n(Pick Up & Deliver)" as UC13
+  usecase "[Active] UC11: Identify Courier" as UC11
+  usecase "[Active] UC12: Go Online / Offline" as UC12
+  usecase "[Active] UC13: Deliver Order\n(Pick Up & Deliver)" as UC13
 
-  usecase "UC14: Pay Online & Apply Promotion (I3)" as UC14
-  usecase "UC15: Rate & Review Order (I3)" as UC15
+  usecase "UC14: Pay Online & Apply Promotion (Future)" as UC14
+  usecase "UC15: Rate & Review Order (Future)" as UC15
 }
 
 Customer --> UC1
@@ -45,8 +50,8 @@ Courier --> UC11
 Courier --> UC12
 Courier --> UC13
 
-note bottom of "FoodFlow Platform"
-  ★ Active in Iteration 2 (F1–F18, BR-1..BR-18)
-  Unmarked use cases arrive in Iteration 3+
-end note
+legend bottom
+  [Active] = Implemented in Iteration 3 (F1–F18, BR-1..BR-18 across Catalog :8001, Ordering :8002, Delivery :8003 & Console Client).
+  Unmarked use cases (UC14, UC15) remain out of scope (Future).
+end legend
 @enduml
