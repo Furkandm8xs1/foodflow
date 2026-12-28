@@ -1,13 +1,27 @@
-================================================================================
-SESSION 1 — Friday 2026-11-20 21:30 (--time=2026-11-20T21:30)
-  Steps 3–5 of the Iteration 2 Demo Script:
-  - Owner R01 updates R01-01 price and marks R01-04 unavailable
-  - Couriers C01 and C06 log in with PIN and go online
-  - Customer in Kadıköy tests unavailable item (BR-17), below-minimum refusal (BR-11),
-    and places an order with 29.00 TL delivery fee (BR-12)
-  - Owner R01 accepts (tie -> C01 assigned, BR-15) and marks READY
-  - C06 pickup refused (BR-16); C01 picks up and delivers (BR-14)
-================================================================================
+FoodFlow Iteration 3 - sample run of the demo script (brief section 6, steps 2-7)
+Recorded with fresh databases. Services started with FOODFLOW_TIME=2026-11-20T21:30 (a Friday).
+Lines starting with '$' are actions outside the client; the rest is the console client.
+
+========================================================================
+Step 2 - run pytest in each service (and the client)
+========================================================================
+$ python -m pytest services/catalog
+33 passed in 0.29s
+$ python -m pytest services/ordering
+16 passed in 0.19s
+$ python -m pytest services/delivery
+56 passed in 0.25s
+$ python -m pytest client
+12 passed in 0.02s
+
+========================================================================
+Step 3 - start all services; owner R01 edits the menu; C01 and C06 go online
+========================================================================
+$ (start catalog service on port 8001)
+$ (start ordering service on port 8002)
+$ (start delivery service on port 8003)
+$ python -m client.cli
+
  _____                 _ _____ _
 |  ___|__   ___   __| |  ___| | _____      __
 | |_ / _ \ / _ \ / _` | |_  | |/ _ \ \ /\ / /
@@ -15,98 +29,214 @@ SESSION 1 — Friday 2026-11-20 21:30 (--time=2026-11-20T21:30)
 |_|  \___/ \___/ \__,_|_|   |_|\___/ \_/\_/
 
 FoodFlow — type 'help' for commands.
+> menu R01
+  Kebapçı Mehmet (Kadıköy)  minimum basket 150.00 TL  OPEN
+  Main
+    R01-01   Lahmacun                    140.00 TL
+    R01-02   Adana Kebap                 220.00 TL
+  Soup
+    R01-03   Mercimek Çorbası             70.00 TL
+  Dessert
+    R01-04   Künefe                      110.00 TL
+  Drink
+    R01-05   Ayran                        40.00 TL
+    R01-06   Şalgam                       45.00 TL
 > login owner R01 1120
 Logged in as owner of Kebapçı Mehmet.
 owner R01 > price R01-01 150.00
 Updated price of R01-01 to 150.00 TL.
 owner R01 > unavailable R01-04
 Marked R01-04 as unavailable.
-owner R01 > login courier C01 1111
+owner R01 > logout
+Logged out.
+> login courier C01 1111
 Logged in as courier Ahmet Kaya.
 courier C01 > online
 You are online.
-courier C01 > login courier C06 6666
+courier C01 > logout
+Logged out.
+> login courier C06 6666
 Logged in as courier Elif Şahin.
 courier C06 > online
 You are online.
-courier C06 > register --name Ali Yılmaz --email ali@example.com --district Kadıköy --street Moda Cad. 5
-Registered Ali Yılmaz <ali@example.com>. You are logged in.
-customer ali@example.com > restaurants
-  R01  Kebapçı Mehmet         Turkish     Kadıköy     min    150.00 TL  OPEN
-  R02  Pizzeria Napoli        Italian     Beşiktaş    min    200.00 TL  OPEN
-  R03  Burger Atölyesi        American    Kadıköy     min    180.00 TL  OPEN
-  R04  Sushi İstanbul         Japanese    Şişli       min    300.00 TL  OPEN
-  R05  Dönerci Usta           Turkish     Üsküdar     min    120.00 TL  OPEN
-  R06  Yeşil Mutfak           Vegetarian  Beşiktaş    min    140.00 TL  OPEN
-customer ali@example.com > add R01-04 1
-Error: 'Künefe' is currently unavailable and cannot be added to the cart.
-customer ali@example.com > add R01-05 1
+courier C06 > logout
+Logged out.
+> couriers
+  C01  Ahmet Kaya         Kadıköy      AVAILABLE
+  C02  Zeynep Demir       Beşiktaş     OFFLINE
+  C03  Mehmet Yılmaz      Şişli        OFFLINE
+  C04  Ayşe Çelik         Üsküdar      OFFLINE
+  C05  Can Arslan         Ataşehir     OFFLINE
+  C06  Elif Şahin         Kadıköy      AVAILABLE
+
+========================================================================
+Step 4 - a customer in Kadikoy fills a cart at R01 and places an order
+========================================================================
+> register --name Ayse Demir --email ayse@example.com --district Kadıköy --street Moda Cd 12
+Registered Ayse Demir <ayse@example.com>. You are logged in.
+customer ayse@example.com > add R01-04 1
+Sorry: 'Künefe' is currently unavailable and cannot be added to the cart.
+customer ayse@example.com > add R01-05 2
   Cart from Kebapçı Mehmet
-    R01-05    1 x Ayran                    40.00 TL
-  Subtotal:                                 40.00 TL
-  Delivery fee:                             29.00 TL
-  Total:                                    69.00 TL
-customer ali@example.com > order
-Error: Cart subtotal (40.00 TL) is below the minimum basket (150.00 TL) of Kebapçı Mehmet.
-customer ali@example.com > clear
-Cart cleared.
-customer ali@example.com > add R01-01 1
+    R01-05    2 x Ayran                    80.00 TL
+  Subtotal:                               80.00 TL
+  Delivery fee:                           29.00 TL
+  Total:                                 109.00 TL
+customer ayse@example.com > order
+Sorry: Cart subtotal (80.00 TL) is below the minimum basket (150.00 TL) of Kebapçı Mehmet.
+customer ayse@example.com > add R01-01 2
   Cart from Kebapçı Mehmet
-    R01-01    1 x Lahmacun                150.00 TL
-  Subtotal:                                150.00 TL
-  Delivery fee:                             29.00 TL
-  Total:                                   179.00 TL
-customer ali@example.com > order
+    R01-05    2 x Ayran                    80.00 TL
+    R01-01    2 x Lahmacun                300.00 TL
+  Subtotal:                              380.00 TL
+  Delivery fee:                           29.00 TL
+  Total:                                 409.00 TL
+customer ayse@example.com > order
   ---------------- RECEIPT ----------------
   Order #1001  status: PLACED
   Restaurant: Kebapçı Mehmet
-  Customer:   Ali Yılmaz <ali@example.com>
-  Deliver to: Kadıköy, Moda Cad. 5
-     1 x Lahmacun              150.00 TL    150.00 TL
-  Subtotal:                                150.00 TL
-  Delivery fee:                             29.00 TL
-  Total:                                   179.00 TL
+  Customer:   ayse@example.com
+  Deliver to: Kadıköy, Moda Cd 12
+     2 x Ayran                    40.00 TL     80.00 TL
+     2 x Lahmacun                150.00 TL    300.00 TL
+  Subtotal:                              380.00 TL
+  Delivery fee:                           29.00 TL
+  Total:                                 409.00 TL
   Payment: cash on delivery
   -----------------------------------------
-customer ali@example.com > login owner R01 1120
+customer ayse@example.com > logout
+Logged out.
+
+========================================================================
+Step 5 - owner accepts (20 min) -> Delivery assigns C01; C06 cannot pick up; C01 delivers
+========================================================================
+> login owner R01 1120
 Logged in as owner of Kebapçı Mehmet.
-owner R01 > orders
-  #1001  Kebapçı Mehmet         PLACED        179.00 TL
 owner R01 > accept 1001 20
-Order #1001 accepted (ready in 20 min). Courier C01 Ahmet Kaya assigned.
+Order #1001 accepted (ready in 20 min). Courier C01 assigned.
 owner R01 > ready 1001
 Order #1001 is READY.
-owner R01 > login courier C06 6666
+owner R01 > logout
+Logged out.
+> login courier C06 6666
 Logged in as courier Elif Şahin.
 courier C06 > pickup 1001
-Error: Order #1001 is not assigned to courier C06.
-courier C06 > login courier C01 1111
+Sorry: order #1001 is assigned to C01 (BR-16)
+courier C06 > logout
+Logged out.
+> login courier C01 1111
 Logged in as courier Ahmet Kaya.
 courier C01 > job
   ---------------- RECEIPT ----------------
   Order #1001  status: READY
   Restaurant: Kebapçı Mehmet
-  Customer:   Ali Yılmaz <ali@example.com>
-  Deliver to: Kadıköy, Moda Cad. 5
+  Customer:   ayse@example.com
+  Deliver to: Kadıköy, Moda Cd 12
   Prep time:  20 min
   Courier:    C01
-     1 x Lahmacun              150.00 TL    150.00 TL
-  Subtotal:                                150.00 TL
-  Delivery fee:                             29.00 TL
-  Total:                                   179.00 TL
+     2 x Ayran                    40.00 TL     80.00 TL
+     2 x Lahmacun                150.00 TL    300.00 TL
+  Subtotal:                              380.00 TL
+  Delivery fee:                           29.00 TL
+  Total:                                 409.00 TL
   Payment: cash on delivery
   -----------------------------------------
 courier C01 > pickup 1001
 Order #1001 picked up.
 courier C01 > deliver 1001
 Order #1001 delivered.
-courier C01 > exit
-Goodbye.
+courier C01 > logout
+Logged out.
+> login customer ayse@example.com
+Logged in as customer Ayse Demir.
+customer ayse@example.com > orders
+  #1001  Kebapçı Mehmet         DELIVERED     409.00 TL [courier: C01]
+customer ayse@example.com > logout
+Logged out.
 
-================================================================================
-SESSION 2 — Restart with same --time=2026-11-20T21:30 (Step 6: Persistence BR-18)
-  - Customer logs back in, order history, R01 menu edits, and courier states persist
-================================================================================
+Log lines written by the three services during step 5:
+--- logs/catalog.log ---
+2026-12-28 10:56:09,242 | INFO | catalog | REQUEST POST /owners/login (restaurantId=R01)
+--- logs/ordering.log ---
+2026-12-28 10:56:09,243 | INFO | ordering | REQUEST POST /orders/1001/accept prepMinutes=20 restaurantId=R01
+2026-12-28 10:56:09,250 | INFO | ordering | REQUEST POST /orders/1001/ready restaurantId=R01
+2026-12-28 10:56:09,257 | INFO | ordering | REQUEST GET /orders/1001
+2026-12-28 10:56:09,259 | INFO | ordering | REQUEST POST /orders/1001/picked-up courierId=C01
+2026-12-28 10:56:09,262 | INFO | ordering | REQUEST POST /orders/1001/delivered courierId=C01
+2026-12-28 10:56:09,264 | INFO | ordering | REQUEST POST /customers/login email=ayse@example.com
+2026-12-28 10:56:09,265 | INFO | ordering | REQUEST GET /customers/1/orders
+--- logs/delivery.log ---
+2026-12-28 10:56:09,248 | INFO | delivery | REQUEST POST /assignments -> 200
+2026-12-28 10:56:09,253 | INFO | delivery | REQUEST POST /couriers/login -> 200
+2026-12-28 10:56:09,254 | WARNING | delivery | REFUSAL POST /couriers/C06/pickup/1001 -> 409 [CONFLICT]: order #1001 is assigned to C01 (BR-16)
+2026-12-28 10:56:09,254 | INFO | delivery | REQUEST POST /couriers/C06/pickup/1001 -> 409
+2026-12-28 10:56:09,255 | INFO | delivery | REQUEST POST /couriers/login -> 200
+2026-12-28 10:56:09,256 | INFO | delivery | REQUEST GET /couriers/C01/job -> 200
+2026-12-28 10:56:09,260 | INFO | delivery | REQUEST POST /couriers/C01/pickup/1001 -> 200
+2026-12-28 10:56:09,263 | INFO | delivery | REQUEST POST /couriers/C01/deliver/1001 -> 200
+
+
+========================================================================
+Step 6 - stop Delivery and accept another order: friendly refusal, nothing half-saved
+========================================================================
+> login customer ayse@example.com
+Logged in as customer Ayse Demir.
+customer ayse@example.com > add R01-02 1
+  Cart from Kebapçı Mehmet
+    R01-02    1 x Adana Kebap             220.00 TL
+  Subtotal:                              220.00 TL
+  Delivery fee:                           29.00 TL
+  Total:                                 249.00 TL
+customer ayse@example.com > order
+  ---------------- RECEIPT ----------------
+  Order #1002  status: PLACED
+  Restaurant: Kebapçı Mehmet
+  Customer:   ayse@example.com
+  Deliver to: Kadıköy, Moda Cd 12
+     1 x Adana Kebap             220.00 TL    220.00 TL
+  Subtotal:                              220.00 TL
+  Delivery fee:                           29.00 TL
+  Total:                                 249.00 TL
+  Payment: cash on delivery
+  -----------------------------------------
+customer ayse@example.com > logout
+Logged out.
+$ (stop delivery service)
+> login owner R01 1120
+Logged in as owner of Kebapçı Mehmet.
+owner R01 > accept 1002 15
+Sorry: Delivery service is unavailable. Order remains PLACED; please try again later.
+owner R01 > orders
+  #1001  Kebapçı Mehmet         DELIVERED     409.00 TL [courier: C01]
+  #1002  Kebapçı Mehmet         PLACED        249.00 TL
+owner R01 > logout
+Logged out.
+
+Ordering log during the refusal (order 1002 stays PLACED, no courier taken):
+2026-12-28 10:56:09,469 | INFO | ordering | REQUEST POST /orders/1002/accept prepMinutes=15 restaurantId=R01
+2026-12-28 10:56:09,476 | WARNING | ordering | REFUSAL POST /orders/1002/accept -> 503 [DELIVERY_UNAVAILABLE]: Delivery service is unavailable. Order remains PLACED; please try again later.
+2026-12-28 10:56:09,478 | INFO | ordering | REQUEST GET /restaurants/R01/orders status=ALL
+
+$ (start delivery service on port 8003)
+> couriers
+  C01  Ahmet Kaya         Kadıköy      AVAILABLE
+  C02  Zeynep Demir       Beşiktaş     OFFLINE
+  C03  Mehmet Yılmaz      Şişli        OFFLINE
+  C04  Ayşe Çelik         Üsküdar      OFFLINE
+  C05  Can Arslan         Ataşehir     OFFLINE
+  C06  Elif Şahin         Kadıköy      AVAILABLE
+
+========================================================================
+Step 7 - stop and restart all services: every service still has its data
+========================================================================
+$ (stop catalog service)
+$ (stop ordering service)
+$ (stop delivery service)
+$ (start catalog service on port 8001)
+$ (start ordering service on port 8002)
+$ (start delivery service on port 8003)
+$ python -m client.cli
+
  _____                 _ _____ _
 |  ___|__   ___   __| |  ___| | _____      __
 | |_ / _ \ / _ \ / _` | |_  | |/ _ \ \ /\ / /
@@ -114,12 +244,8 @@ SESSION 2 — Restart with same --time=2026-11-20T21:30 (Step 6: Persistence BR-
 |_|  \___/ \___/ \__,_|_|   |_|\___/ \_/\_/
 
 FoodFlow — type 'help' for commands.
-> login customer ali@example.com
-Logged in as customer Ali Yılmaz.
-customer ali@example.com > orders
-  #1001  Kebapçı Mehmet         DELIVERED     179.00 TL [courier: C01]
-customer ali@example.com > menu R01
-  Kebapçı Mehmet (Turkish, Kadıköy)  minimum basket 150.00 TL
+> menu R01
+  Kebapçı Mehmet (Kadıköy)  minimum basket 150.00 TL  OPEN
   Main
     R01-01   Lahmacun                    150.00 TL
     R01-02   Adana Kebap                 220.00 TL
@@ -130,37 +256,26 @@ customer ali@example.com > menu R01
   Drink
     R01-05   Ayran                        40.00 TL
     R01-06   Şalgam                       45.00 TL
-customer ali@example.com > couriers
+> couriers
   C01  Ahmet Kaya         Kadıköy      AVAILABLE
   C02  Zeynep Demir       Beşiktaş     OFFLINE
   C03  Mehmet Yılmaz      Şişli        OFFLINE
   C04  Ayşe Çelik         Üsküdar      OFFLINE
   C05  Can Arslan         Ataşehir     OFFLINE
   C06  Elif Şahin         Kadıköy      AVAILABLE
-customer ali@example.com > exit
-Goodbye.
-
-================================================================================
-SESSION 3 — Monday 2026-11-23 14:00 (--time=2026-11-23T14:00)
-  - Shows R04 (Sushi İstanbul) is CLOSED on Monday (missing day in openingHours, BR-10)
-================================================================================
- _____                 _ _____ _
-|  ___|__   ___   __| |  ___| | _____      __
-| |_ / _ \ / _ \ / _` | |_  | |/ _ \ \ /\ / /
-|  _| (_) | (_) | (_| |  _| | | (_) \ V  V /
-|_|  \___/ \___/ \__,_|_|   |_|\___/ \_/\_/
-
-FoodFlow — type 'help' for commands.
-> restaurants
-  R01  Kebapçı Mehmet         Turkish     Kadıköy     min    150.00 TL  OPEN
-  R02  Pizzeria Napoli        Italian     Beşiktaş    min    200.00 TL  OPEN
-  R03  Burger Atölyesi        American    Kadıköy     min    180.00 TL  OPEN
-  R04  Sushi İstanbul         Japanese    Şişli       min    300.00 TL  CLOSED
-  R05  Dönerci Usta           Turkish     Üsküdar     min    120.00 TL  OPEN
-  R06  Yeşil Mutfak           Vegetarian  Beşiktaş    min    140.00 TL  OPEN
-> login customer ali@example.com
-Logged in as customer Ali Yılmaz.
-customer ali@example.com > add R04-01 1
-Error: Sushi İstanbul is currently closed and cannot accept cart items.
-customer ali@example.com > exit
-Goodbye.
+> login customer ayse@example.com
+Logged in as customer Ayse Demir.
+customer ayse@example.com > orders
+  #1001  Kebapçı Mehmet         DELIVERED     409.00 TL [courier: C01]
+  #1002  Kebapçı Mehmet         PLACED        249.00 TL
+customer ayse@example.com > logout
+Logged out.
+> login owner R01 1120
+Logged in as owner of Kebapçı Mehmet.
+owner R01 > accept 1002 15
+Order #1002 accepted (ready in 15 min). Courier C01 assigned.
+owner R01 > orders
+  #1001  Kebapçı Mehmet         DELIVERED     409.00 TL [courier: C01]
+  #1002  Kebapçı Mehmet         ACCEPTED      249.00 TL [courier: C01]
+owner R01 > logout
+Logged out.
