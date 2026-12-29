@@ -6,6 +6,7 @@ skinparam defaultFontSize 13
 skinparam packageStyle rectangle
 skinparam nodesep 35
 skinparam ranksep 45
+set separator none
 
 title FoodFlow Iteration 3 — Ordering Service DCD: DAL, API & Composition Root (D4 — Python)
 
@@ -95,19 +96,19 @@ package "services.ordering.dal" {
 
 package "services.ordering.api" {
     class OrderingRouter <<FastAPI Router>> {
-        - service : OrderingService
+        - service : OrderingUseCases
         - logger : logging.Logger
         + register_customer(body : RegisterCustomerRequest) : CustomerResponse
         + login_customer(body : CustomerLoginRequest) : CustomerResponse
         + add_cart_item(customer_id : int, body : AddCartItemRequest) : CartResponse
         + get_cart(customer_id : int) : CartResponse
-        + update_cart_item(customer_id : int, item_id : str, body : UpdateQtyRequest) : CartResponse
+        + update_cart_item(customer_id : int, item_id : str, body : UpdateCartItemRequest) : CartResponse
         + remove_cart_item(customer_id : int, item_id : str) : CartResponse
         + clear_cart(customer_id : int) : CartResponse
         + place_order(customer_id : int) : OrderResponse
         + list_customer_orders(customer_id : int) : list[OrderResponse]
         + get_order(order_id : int) : OrderResponse
-        + cancel_order(order_id : int, body : CancelOrderRequest) : OrderResponse
+        + cancel_order(order_id : int, body : CancelOrderRequest | None) : OrderResponse
         + list_restaurant_orders(restaurant_id : str, status : str | None) : list[OrderResponse]
         + accept_order(order_id : int, body : AcceptOrderRequest) : OrderResponse
         + reject_order(order_id : int, body : RejectOrderRequest) : OrderResponse

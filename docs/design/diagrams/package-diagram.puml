@@ -1,126 +1,70 @@
 @startuml package-diagram
+top to bottom direction
 skinparam packageStyle rectangle
-skinparam linetype ortho
 skinparam shadowing false
 skinparam defaultFontName Arial
 skinparam defaultFontSize 13
+skinparam nodesep 35
+skinparam ranksep 35
 set separator none
 
-title FoodFlow Iteration 3 — Python Microservices Package & Three-Tier Architecture (Updated Package Diagram)
+title FoodFlow Iteration 3 — Python Microservices Package Diagram (Updated from I2)
 
 package "client (Console Client)" as ClientPkg #EEF5FF {
-    class "cli" as ClientCLI
-    class "api_client (httpx)" as ClientHTTP
-    ClientCLI ..> ClientHTTP : invokes REST calls
+    package "client.cli & formatter" as ClientCLI
+    package "client.api_client (httpx)" as ClientHTTP
+    ClientCLI ..> ClientHTTP : calls
 }
 
 package "services.catalog (Port 8001)" as CatalogPkg #F4FBF4 {
-    package "catalog.main" as CatRoot {
-        class "create_app" as CatApp <<Composition Root>>
-    }
-    package "catalog.api" as CatAPI {
-        class "routes (FastAPI)" as CatRoutes
-        class "schemas (Pydantic)" as CatSchemas
-    }
-    package "catalog.domain" as CatDom {
-        class "CatalogService"
-        class "Restaurant / OpeningHours / MenuItem" as CatModels
-        interface "RestaurantRepository" as CatRepoPort <<Protocol>>
-        interface "Clock" as CatClockPort <<Protocol>>
-    }
-    package "catalog.dal" as CatDAL {
-        class "CatalogDatabase (sqlite3)" as CatDBHelper
-        class "SqliteRestaurantRepository"
-    }
+    package "catalog.main\n<<Composition Root>>" as CatMain
+    package "catalog.api\n(FastAPI + Pydantic)" as CatAPI
+    package "catalog.domain\n(Models, Service, Ports)" as CatDom
+    package "catalog.dal\n(sqlite3 -> catalog.db)" as CatDAL
 
-    CatRoutes ..> CatSchemas : DTO mapping
-    CatRoutes ..> CatalogService : delegates
-    CatalogService ..> CatModels : enforces BR-10, F8, BR-17
-    CatalogService ..> CatRepoPort : depends on (DIP)
-    CatalogService ..> CatClockPort : depends on (DIP)
-    CatDAL ..|> CatRepoPort : implements
-    CatApp ..> CatRoutes
-    CatApp ..> CatDAL
+    CatMain ..> CatAPI
+    CatMain ..> CatDAL
+    CatAPI ..> CatDom : delegates
+    CatDAL ..> CatDom : implements Protocols (DIP)
 }
 
 package "services.ordering (Port 8002)" as OrderingPkg #FFF9EC {
-    package "ordering.main" as OrdRoot {
-        class "create_app" as OrdApp <<Composition Root>>
-    }
-    package "ordering.api" as OrdAPI {
-        class "routes (FastAPI)" as OrdRoutes
-        class "schemas (Pydantic)" as OrdSchemas
-    }
-    package "ordering.domain" as OrdDom {
-        class "OrderingService"
-        class "Customer / Cart / Order / OrderStatus" as OrdModels
-        class "DeliveryFeeCalculator"
-        interface "Repositories (Customer/Cart/Order/District)" as OrdRepoPorts <<Protocol>>
-        interface "CatalogGateway / DeliveryGateway" as OrdGwPorts <<Protocol>>
-        interface "Clock" as OrdClockPort <<Protocol>>
-    }
-    package "ordering.dal" as OrdDAL {
-        class "OrderingDatabase & SqliteRepositories (sqlite3)" as OrdRepos
-        class "HttpxCatalogGateway / HttpxDeliveryGateway" as OrdGWs
-    }
+    package "ordering.main\n<<Composition Root>>" as OrdMain
+    package "ordering.api\n(FastAPI + Pydantic)" as OrdAPI
+    package "ordering.domain\n(Models, Fee, Service, Ports)" as OrdDom
+    package "ordering.dal\n(sqlite3 -> ordering.db\n+ httpx Gateways)" as OrdDAL
 
-    OrdRoutes ..> OrdSchemas : DTO mapping
-    OrdRoutes ..> OrderingService : delegates
-    OrderingService ..> OrdModels : enforces BR-1..14, BR-17
-    OrderingService ..> DeliveryFeeCalculator : BR-12
-    OrderingService ..> OrdRepoPorts : depends on (DIP)
-    OrderingService ..> OrdGwPorts : depends on (DIP)
-    OrderingService ..> OrdClockPort : depends on (DIP)
-    OrdRepos ..|> OrdRepoPorts : implements
-    OrdGWs ..|> OrdGwPorts : implements
-    OrdApp ..> OrdRoutes
-    OrdApp ..> OrdDAL
+    OrdMain ..> OrdAPI
+    OrdMain ..> OrdDAL
+    OrdAPI ..> OrdDom : delegates
+    OrdDAL ..> OrdDom : implements Protocols (DIP)
 }
 
 package "services.delivery (Port 8003)" as DeliveryPkg #F8F3FF {
-    package "delivery.main" as DelRoot {
-        class "create_app" as DelApp <<Composition Root>>
-    }
-    package "delivery.api" as DelAPI {
-        class "routes (FastAPI)" as DelRoutes
-        class "schemas (Pydantic)" as DelSchemas
-    }
-    package "delivery.domain" as DelDom {
-        class "DeliveryService"
-        class "Courier / DeliveryJob / CourierDispatcher" as DelModels
-        interface "Repositories (Courier/WaitingQueue/District)" as DelRepoPorts <<Protocol>>
-        interface "OrderingGateway" as DelGwPort <<Protocol>>
-        interface "Clock" as DelClockPort <<Protocol>>
-    }
-    package "delivery.dal" as DelDAL {
-        class "DeliveryDatabase & SqliteRepositories (sqlite3)" as DelRepos
-        class "HttpxOrderingGateway" as DelGW
-    }
+    package "delivery.main\n<<Composition Root>>" as DelMain
+    package "delivery.api\n(FastAPI + Pydantic)" as DelAPI
+    package "delivery.domain\n(Courier, Dispatcher, Service, Ports)" as DelDom
+    package "delivery.dal\n(sqlite3 -> delivery.db\n+ httpx Gateway)" as DelDAL
 
-    DelRoutes ..> DelSchemas : DTO mapping
-    DelRoutes ..> DeliveryService : delegates
-    DeliveryService ..> DelModels : enforces BR-15, BR-16
-    DeliveryService ..> DelRepoPorts : depends on (DIP)
-    DeliveryService ..> DelGwPort : depends on (DIP)
-    DeliveryService ..> DelClockPort : depends on (DIP)
-    DelRepos ..|> DelRepoPorts : implements
-    DelGW ..|> DelGwPort : implements
-    DelApp ..> DelRoutes
-    DelApp ..> DelDAL
+    DelMain ..> DelAPI
+    DelMain ..> DelDAL
+    DelAPI ..> DelDom : delegates
+    DelDAL ..> DelDom : implements Protocols (DIP)
 }
 
-' Cross-process HTTP/REST communication (no cross-service Python imports)
-ClientHTTP ..> CatRoutes : HTTP :8001
-ClientHTTP ..> OrdRoutes : HTTP :8002
-ClientHTTP ..> DelRoutes : HTTP :8003
-OrdGWs ..> CatRoutes : HTTP :8001 (BR-10, BR-17)
-OrdGWs ..> DelRoutes : HTTP :8003 (BR-15)
-DelGW ..> OrdRoutes : HTTP :8002 (BR-14, BR-15)
+' Cross-process HTTP/REST communication (zero cross-service Python imports)
+ClientHTTP ..> CatAPI : HTTP :8001
+ClientHTTP ..> OrdAPI : HTTP :8002
+ClientHTTP ..> DelAPI : HTTP :8003
+OrdDAL ..> CatAPI : REST :8001\n(BR-10, BR-17)
+OrdDAL ..> DelAPI : REST :8003\n(BR-15)
+DelDAL ..> OrdAPI : REST :8002\n(BR-14, BR-15)
 
 note bottom of OrderingPkg
-  **Change Log (I2 -> I3):**
-  - Monolithic foodflow.{ui,domain,dal} split into 3 isolated FastAPI services + HTTP client.
-  - Each service keeps strict 3-tier api -> domain <- dal (SOLID DIP via typing.Protocol).
+  **Change Log (Iteration 2 -> Iteration 3):**
+  - Replaced single Java monolith (foodflow.{ui,domain,dal}) with
+    3 independent Python FastAPI microservices + HTTP Console Client.
+  - Every service enforces strict 3-tier api -> domain <- dal (SOLID DIP).
   - Zero cross-service Python imports and zero shared SQLite databases.
 end note
 @enduml
