@@ -181,6 +181,7 @@ requirements.txt, pyproject.toml
 
 ## Documentation
 
+- **All analysis and design artifacts in one file (D1–D5, state machine, package diagram):** [`docs/Analysis-Design.pdf`](docs/Analysis-Design.pdf)
 - **Analysis (D1):** [`docs/analysis/README.md`](docs/analysis/README.md), including the updated [SSDs and operation contracts](docs/analysis/ssds-and-contracts.md)
 - **Service decomposition (D2):** [`docs/design/i3-service-decomposition.md`](docs/design/i3-service-decomposition.md)
 - **API contract (D3):** [`docs/design/i3-api-contract.md`](docs/design/i3-api-contract.md) and the exported OpenAPI documents in [`docs/design/openapi/`](docs/design/openapi/)
