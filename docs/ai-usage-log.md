@@ -52,6 +52,15 @@ This log records how AI tools were used under team direction during **Iteration 
   - Diagram problems found by looking at the rendered images and fixed: a long method signature split into lines was rendered in the wrong order, `--factory ... --port` in a note was drawn struck-through (PlantUML creole), and the API diagram had grown to 4590 px; it was reduced to 3917 px by wrapping notes and placing the DTOs in two rows. The DAL diagram stays wide (4512 px) but readable.
   - The verification document records four weak spots instead of hiding them: `DeliveryService` depends on the concrete `CourierDispatcher`; there is no atomicity across two services (Ordering can say `DELIVERED` while the local write fails); the "already assigned but still queued" repair branch has no dedicated test; the domain uses the standard `logging` module for two warnings.
   - The GRASP/SOLID reading covers Delivery only; Catalog and Ordering are reviewed by their owners (only the mechanical CI-style import checks were run for all three services).
+
+#### 8. Phase 1–4 — D1 SSDs & Operation Contracts, HTTP Console Client, README & `Analysis-Design.pdf` (Claude — Ediz Sivrikaya)
+- **Asked:** (1) Updating the five Iteration 2 SSDs and the operation contracts in `docs/analysis/ssds-and-contracts.md` for the three services (PR #47). (2) A first draft of the HTTP-only console client (`client/api_client.py`, `client/formatter.py`, `client/cli.py`) (PR #51). (3) Recording the demo script of the brief (steps 2–7) into `docs/sample-run.txt`, and rewriting `README.md` for Iteration 3 (PR #54). (4) Building `docs/Analysis-Design.pdf` from the analysis and design Markdown files and PlantUML sources. (5) Building the report.
+- **Kept:**
+  - Demo and README: the run was recorded with fresh databases and `FOODFLOW_TIME=2026-11-20T21:30`, including the Delivery-down refusal (order stays `PLACED`) and the full restart, with the log lines of the three services. README covers Python version, pip set-up, ports, `run.sh`, environment variables, client commands with their service and the demo script.
+  - PDF: every diagram is rendered again from its `.puml` file, so the pictures always match the sources.
+- **Changed / Rejected & Why:**
+  - PDF: the rendered pages were checked by eye and three problems were fixed before delivery: two diagrams were cut at PlantUML's default 4096 px limit, wide diagrams on landscape pages left empty portrait pages behind them, and lists right after a paragraph were merged into one line. The build script was kept out of the repository because it is a one-off tool, not part of the system.
+  - The AI never committed or pushed; every change was reviewed, committed and pushed by Ediz.
 ---
 
 ## Part 1 — Iteration 2 AI Usage Log
