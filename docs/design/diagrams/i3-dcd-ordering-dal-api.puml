@@ -4,8 +4,8 @@ skinparam shadowing false
 skinparam defaultFontName Arial
 skinparam defaultFontSize 13
 skinparam packageStyle rectangle
-skinparam nodesep 35
-skinparam ranksep 45
+skinparam nodesep 30
+skinparam ranksep 40
 set separator none
 
 title FoodFlow Iteration 3 — Ordering Service DCD: DAL, API & Composition Root (D4 — Python)
@@ -42,13 +42,35 @@ package "services.ordering.domain.ports" {
         + canonical_name(name : str) : str | None
         + distance_km(from_district : str, to_district : str) : float
     }
+
+    interface OrderingUseCases <<interface>> {
+        + register_customer(name : str, email : str, district : str, street : str) : Customer
+        + login_customer(email : str) : Customer
+        + add_cart_item(customer_id : int, item_id : str, quantity : int) : CartSummary
+        + get_cart(customer_id : int) : CartSummary
+        + update_cart_item(customer_id : int, item_id : str, quantity : int) : CartSummary
+        + remove_cart_item(customer_id : int, item_id : str) : CartSummary
+        + clear_cart(customer_id : int) : CartSummary
+        + place_order(customer_id : int) : Order
+        + list_customer_orders(customer_id : int) : list[Order]
+        + get_order(order_id : int) : Order
+        + cancel_order(order_id : int, customer_id : int | None, customer_email : str | None) : Order
+        + list_restaurant_orders(restaurant_id : str, status : OrderStatus | None) : list[Order]
+        + accept_order(order_id : int, prep_minutes : int, restaurant_id : str | None) : Order
+        + reject_order(order_id : int, reason : str, restaurant_id : str | None) : Order
+        + mark_ready(order_id : int, restaurant_id : str | None) : Order
+        + mark_picked_up(order_id : int, courier_id : str) : Order
+        + mark_delivered(order_id : int, courier_id : str) : Order
+        + assign_courier(order_id : int, courier_id : str) : Order
+    }
 }
 
 package "services.ordering.dal" {
     class OrderingDatabase <<Pure Fabrication>> {
-        - db_path : Path
-        - seed_districts_path : Path
+        - _db_path : Path
+        - _seed_districts_path : Path
         + __init__(db_path : Path, seed_districts_path : Path) : None
+        + db_path : Path <<property>>
         + connect() : sqlite3.Connection
         + transaction() : Iterator[sqlite3.Connection]
         + initialize() : None
@@ -57,7 +79,8 @@ package "services.ordering.dal" {
     }
 
     class SqliteCustomerRepository {
-        - db : OrderingDatabase
+        - _db : OrderingDatabase
+        + __init__(db : OrderingDatabase) : None
         + find_by_id(customer_id : int) : Customer | None
         + find_by_email(email : str) : Customer | None
         + exists_by_email(email : str) : bool
@@ -66,26 +89,30 @@ package "services.ordering.dal" {
     }
 
     class SqliteCartRepository {
-        - db : OrderingDatabase
+        - _db : OrderingDatabase
+        + __init__(db : OrderingDatabase) : None
         + find_by_customer_id(customer_id : int) : Cart | None
         + save(cart : Cart) : None
         + clear(customer_id : int) : None
     }
 
     class SqliteOrderRepository {
-        - db : OrderingDatabase
+        - _db : OrderingDatabase
+        + __init__(db : OrderingDatabase) : None
         + find_by_id(order_id : int) : Order | None
         + find_by_customer_id(customer_id : int) : list[Order]
         + find_by_restaurant_id(restaurant_id : str, status : OrderStatus | None) : list[Order]
         + next_order_id() : int
         + save(order : Order) : None
         + save_order_and_clear_cart(order : Order, customer_id : int) : None
+        - _upsert_order(conn : sqlite3.Connection, order : Order) : None
         - _load_lines(conn : sqlite3.Connection, order_id : int) : list[OrderLine]
         - _to_order(row : sqlite3.Row, lines : list[OrderLine]) : Order
     }
 
     class SqliteDistrictRepository {
-        - db : OrderingDatabase
+        - _db : OrderingDatabase
+        + __init__(db : OrderingDatabase) : None
         + is_known_district(name : str) : bool
         + canonical_name(name : str) : str | None
         + distance_km(from_district : str, to_district : str) : float
@@ -95,44 +122,30 @@ package "services.ordering.dal" {
 }
 
 package "services.ordering.api" {
-    class OrderingRouter <<FastAPI Router>> {
-        - service : OrderingUseCases
-        - logger : logging.Logger
-        + register_customer(body : RegisterCustomerRequest) : CustomerResponse
-        + login_customer(body : CustomerLoginRequest) : CustomerResponse
-        + add_cart_item(customer_id : int, body : AddCartItemRequest) : CartResponse
-        + get_cart(customer_id : int) : CartResponse
-        + update_cart_item(customer_id : int, item_id : str, body : UpdateCartItemRequest) : CartResponse
-        + remove_cart_item(customer_id : int, item_id : str) : CartResponse
-        + clear_cart(customer_id : int) : CartResponse
-        + place_order(customer_id : int) : OrderResponse
-        + list_customer_orders(customer_id : int) : list[OrderResponse]
-        + get_order(order_id : int) : OrderResponse
-        + cancel_order(order_id : int, body : CancelOrderRequest | None) : OrderResponse
-        + list_restaurant_orders(restaurant_id : str, status : str | None) : list[OrderResponse]
-        + accept_order(order_id : int, body : AcceptOrderRequest) : OrderResponse
-        + reject_order(order_id : int, body : RejectOrderRequest) : OrderResponse
-        + mark_ready(order_id : int, body : OwnerActionRequest | None) : OrderResponse
-        + mark_picked_up(order_id : int, body : CourierActionRequest) : OrderResponse
-        + mark_delivered(order_id : int, body : CourierActionRequest) : OrderResponse
-        + assign_courier(order_id : int, body : CourierActionRequest) : OrderResponse
+    class "routes" as OrderingRoutes <<module>> {
+        + create_ordering_router(service : OrderingUseCases, logger : logging.Logger) : APIRouter
+        + register_exception_handlers(app : FastAPI, logger : logging.Logger) : None
     }
 
-    class ErrorMapper <<Pure Fabrication>> {
-        + map_domain_error(exc : DomainError) : JSONResponse
-        + map_validation_error(exc : RequestValidationError) : JSONResponse
+    class "schemas" as OrderingSchemas <<Pydantic DTOs>> {
+        ErrorResponse · CustomerResponse · CartResponse · OrderResponse
+        RegisterCustomerRequest · CustomerLoginRequest
+        AddCartItemRequest · UpdateCartItemRequest · CancelOrderRequest
+        AcceptOrderRequest · RejectOrderRequest · OwnerActionRequest · CourierActionRequest
     }
 }
 
 package "services.ordering.main" {
     class OffsetClock {
-        - offset : timedelta
+        - _offset : timedelta
         + __init__(start_time : datetime | None) : None
         + now() : datetime
     }
 
-    class OrderingAppFactory <<Composition Root>> {
-        + create_app(db_path : Path | None, clock : Clock | None, catalog_gateway : CatalogGateway | None, delivery_gateway : DeliveryGateway | None) : FastAPI
+    class "main" as OrderingMain <<Composition Root>> {
+        + create_app(\n  db_path : Path | None, seed_data_dir : Path | None,\n  log_path : Path | None, clock : Clock | None,\n  catalog_gateway : CatalogGateway | None,\n  delivery_gateway : DeliveryGateway | None,\n  service : OrderingUseCases | None\n) : FastAPI
+        + parse_foodflow_time(raw : str | None) : datetime | None
+        + configure_logger(log_path : Path) : logging.Logger
     }
 }
 
@@ -142,29 +155,32 @@ OrderRepository <|.. SqliteOrderRepository
 DistrictRepository <|.. SqliteDistrictRepository
 Clock <|.. OffsetClock
 
-SqliteCustomerRepository --> OrderingDatabase : - db
-SqliteCartRepository --> OrderingDatabase : - db
-SqliteOrderRepository --> OrderingDatabase : - db
-SqliteDistrictRepository --> OrderingDatabase : - db
+SqliteCustomerRepository --> OrderingDatabase : - _db
+SqliteCartRepository --> OrderingDatabase : - _db
+SqliteOrderRepository --> OrderingDatabase : - _db
+SqliteDistrictRepository --> OrderingDatabase : - _db
 OrderingDatabase ..> DataAccessError : <<raises>>
-OrderingRouter ..> ErrorMapper : maps 400/404/409/503
-OrderingAppFactory ..> OrderingRouter : mounts
-OrderingAppFactory ..> OrderingDatabase : initializes
+OrderingRoutes ..> OrderingUseCases : delegates (DIP)
+OrderingRoutes ..> OrderingSchemas : camelCase DTOs
+OrderingMain ..> OrderingRoutes : mounts
+OrderingMain ..> OrderingDatabase : initializes
+OrderingMain ..> OffsetClock : creates
+DataAccessError -[hidden]down- OrderingMain
 
 note bottom of OrderingDatabase
   **Hand-written sqlite3 (No ORM, BR-18):**
   Parameterised SQL only (? placeholders),
-  PRAGMA foreign_keys = ON, atomic transactions.
-  Seeds districts.json once when empty; preserves
-  customers, carts & orders across restarts.
+  PRAGMA foreign_keys = ON, transaction()
+  commits/rolls back and always closes connection.
+  Seeds districts.json once when empty.
 end note
 
-note right of OrderingRouter
-  **Thin API Tier (SOLID SRP):**
-  Parses camelCase Pydantic DTOs, delegates to
-  one OrderingService method, logs every request
-  and refusal to logs/ordering.log, and maps
-  DomainError subclasses to 400/404/409/503.
-  Zero business rules or SQL in routers.
+note right of OrderingRoutes
+  **Thin API Tier (SOLID SRP & DIP):**
+  Module functions create_ordering_router() and
+  register_exception_handlers() parse camelCase DTOs,
+  call one OrderingUseCases method, log every request
+  and refusal to logs/ordering.log, and map DomainError
+  & RequestValidationError to 400/404/409/503.
 end note
 @enduml

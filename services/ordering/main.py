@@ -1,9 +1,10 @@
 """Ordering service composition root (Port 8002).
 
 Owner: Furkan Ali Çetin
-Wires OffsetClock (FOODFLOW_TIME), dedicated file logging (logs/ordering.log),
-hand-written sqlite3 OrderingDatabase + repositories, Necip's OrderingService &
-httpx gateways (loaded dynamically once merged), and thin FastAPI routes.
+SOLID DIP & Composition Root:
+  - Wires OffsetClock (FOODFLOW_TIME), dedicated file logging (logs/ordering.log),
+    hand-written sqlite3 OrderingDatabase + repositories, HttpxCatalogGateway &
+    HttpxDeliveryGateway, OrderingService, and thin FastAPI routes.
 """
 
 from __future__ import annotations
@@ -12,25 +13,25 @@ import logging
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
 
 from fastapi import FastAPI
 
 from services.ordering.api.routes import create_ordering_router, register_exception_handlers
 from services.ordering.dal.database import OrderingDatabase
+from services.ordering.dal.gateways import HttpxCatalogGateway, HttpxDeliveryGateway
 from services.ordering.dal.repositories import (
     SqliteCartRepository,
     SqliteCustomerRepository,
     SqliteDistrictRepository,
     SqliteOrderRepository,
 )
-from services.ordering.domain.errors import ServiceUnavailableError
 from services.ordering.domain.ports import (
     CatalogGateway,
     Clock,
     DeliveryGateway,
     OrderingUseCases,
 )
+from services.ordering.domain.service import OrderingService
 
 
 class OffsetClock:
@@ -63,57 +64,6 @@ def configure_logger(log_path: Path) -> logging.Logger:
     return logger
 
 
-class _PendingDomainService:
-    """Fallback used only until Necip's OrderingService & httpx gateways PR is merged."""
-
-    def __getattr__(self, name: str) -> Any:
-        def _unavailable(*_args: Any, **_kwargs: Any) -> Any:
-            raise ServiceUnavailableError(
-                f"Ordering domain operation '{name}' is awaiting domain service wiring.",
-                code="DOMAIN_NOT_WIRED",
-            )
-
-        return _unavailable
-
-
-def _wire_default_service(
-    *,
-    db: OrderingDatabase,
-    clock: Clock,
-    catalog_gateway: CatalogGateway | None,
-    delivery_gateway: DeliveryGateway | None,
-    timeout_seconds: float,
-) -> OrderingUseCases:
-    customers = SqliteCustomerRepository(db)
-    carts = SqliteCartRepository(db)
-    orders = SqliteOrderRepository(db)
-    districts = SqliteDistrictRepository(db)
-
-    try:
-        from services.ordering.dal.gateways import HttpxCatalogGateway, HttpxDeliveryGateway
-        from services.ordering.domain.service import OrderingService
-    except ImportError:
-        return _PendingDomainService()
-
-    resolved_catalog = catalog_gateway or HttpxCatalogGateway(
-        os.getenv("CATALOG_URL", "http://127.0.0.1:8001"),
-        timeout_seconds=timeout_seconds,
-    )
-    resolved_delivery = delivery_gateway or HttpxDeliveryGateway(
-        os.getenv("DELIVERY_URL", "http://127.0.0.1:8003"),
-        timeout_seconds=timeout_seconds,
-    )
-    return OrderingService(
-        customers=customers,
-        carts=carts,
-        orders=orders,
-        districts=districts,
-        catalog_gateway=resolved_catalog,
-        delivery_gateway=resolved_delivery,
-        clock=clock,
-    )
-
-
 def create_app(
     *,
     db_path: Path | None = None,
@@ -133,17 +83,28 @@ def create_app(
 
     logger = configure_logger(resolved_log)
 
+    resolved_service: OrderingUseCases
     if service is not None:
         resolved_service = service
     else:
         db = OrderingDatabase(resolved_db, resolved_seed_dir / "districts.json")
         db.initialize()
-        resolved_service = _wire_default_service(
-            db=db,
-            clock=resolved_clock,
-            catalog_gateway=catalog_gateway,
-            delivery_gateway=delivery_gateway,
+        resolved_catalog = catalog_gateway or HttpxCatalogGateway(
+            os.getenv("CATALOG_URL", "http://127.0.0.1:8001"),
             timeout_seconds=timeout,
+        )
+        resolved_delivery = delivery_gateway or HttpxDeliveryGateway(
+            os.getenv("DELIVERY_URL", "http://127.0.0.1:8003"),
+            timeout_seconds=timeout,
+        )
+        resolved_service = OrderingService(
+            customers=SqliteCustomerRepository(db),
+            carts=SqliteCartRepository(db),
+            orders=SqliteOrderRepository(db),
+            districts=SqliteDistrictRepository(db),
+            catalog_gateway=resolved_catalog,
+            delivery_gateway=resolved_delivery,
+            clock=resolved_clock,
         )
 
     logger.info(

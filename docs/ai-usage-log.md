@@ -61,6 +61,11 @@ This log records how AI tools were used under team direction during **Iteration 
 - **Changed / Rejected & Why:**
   - PDF: the rendered pages were checked by eye and three problems were fixed before delivery: two diagrams were cut at PlantUML's default 4096 px limit, wide diagrams on landscape pages left empty portrait pages behind them, and lists right after a paragraph were merged into one line. The build script was kept out of the repository because it is a one-off tool, not part of the system.
   - The AI never committed or pushed; every change was reviewed, committed and pushed by Ediz.
+
+#### 9. Phase 4 — Cross-Service Contract Tests, Diagram-to-Code Synchronization, Design-to-Code Table & Java Cleanup (Gemini — Furkan Ali Çetin)
+- **Asked:** Writing in-process cross-service contract tests (`tests/test_contracts.py`) wiring Ordering's and Delivery's real `httpx` gateways directly to live FastAPI apps, rendering and visually checking `i3-component-diagram.png`, `package-diagram.png`, and `i3-dcd-ordering-dal-api.png` for A4 readability, synchronizing `i3-dcd-ordering-dal-api.puml` and `dal-design.md` with the final module functions (`create_ordering_router`, `register_exception_handlers`, `create_app`), compiling the system-wide Design-to-Code traceability table (`docs/design/i3-design-to-code.md`), and removing legacy Iteration 2 Java artifacts (`src/`, `pom.xml`, root `Dockerfile`).
+- **Kept:** `_ClientBridgeTransport` (`httpx.BaseTransport`) testing all three live service boundaries (`Ordering → Catalog`, `Ordering → Delivery`, `Delivery → Ordering`) without mocks or open TCP sockets (`123` passing tests with `-W error::ResourceWarning`), compact UML package layout for `package-diagram.png`, and direct top-level composition-root wiring in `services/ordering/main.py`.
+- **Changed / Rejected & Why:** Replaced the initial horizontal `linetype ortho` `package-diagram.puml` after visual inspection showed unreadable shrunk labels on A4, removed the temporary `_PendingDomainService` fallback from `services/ordering/main.py` once `OrderingService` was merged, and replaced `OrderingRouter` / `OrderingAppFactory` class boxes in `i3-dcd-ordering-dal-api.puml` with the actual module functions used by `uvicorn --factory`.
 ---
 
 ## Part 1 — Iteration 2 AI Usage Log

@@ -2,6 +2,7 @@
 
 > **Change Log (Iteration 2 → Iteration 3):**
 > - **2026-12-26 (Furkan Ali Çetin):** Migrated the Iteration 2 Java JSON-file DAL (`foodflow.dal` + `data/state/*.json`) to Python 3.12+ **hand-written `sqlite3` repositories** with **one isolated SQLite database per microservice** (`catalog.db`, `ordering.db`, `delivery.db`). Added concrete `httpx` cross-service gateway specifications (`HttpxCatalogGateway`, `HttpxDeliveryGateway`, `HttpxOrderingGateway`) behind domain-owned `Protocol` interfaces, atomic transaction rules preventing half-saves on `503` downstream failures, and explicit prohibition enforcement (no ORM, no Pydantic-as-DB, no `pickle`, no `__dict__`).
+> - **2026-12-29 (Furkan Ali Çetin):** Synchronized Section 2 `Protocol` method signatures across Catalog, Ordering, and Delivery with the final `ports.py` implementations and updated Section 4 to reflect `with self._db.transaction() as conn:` deterministic connection closing.
 
 *Owner: Furkan Ali Çetin — reviewed by Team 11 before the `i3-design` tag.*  
 *Diagrams: [`diagrams/i3-component-diagram.puml`](diagrams/i3-component-diagram.puml) · [`diagrams/i3-dcd-ordering-dal-api.puml`](diagrams/i3-dcd-ordering-dal-api.puml) · [`diagrams/package-diagram.puml`](diagrams/package-diagram.puml)*
@@ -28,15 +29,15 @@ Every service defines its own repository and gateway `Protocol`s inside `service
 
 | Service | Protocol Interface (`domain/ports.py`) | Concrete Implementation (`dal/`) | Core Operations |
 |---|---|---|---|
-| **Catalog** | `RestaurantRepository` | `SqliteRestaurantRepository` | `find_all()`, `find_by_id(restaurant_id)`, `find_by_item_id(item_id)`, `save_menu_item(...)`, `update_menu_item(...)` |
+| **Catalog** | `RestaurantRepository` | `SqliteRestaurantRepository` | `list_all()`, `find_by_id(restaurant_id)`, `find_by_item_id(item_id)`, `save_menu_item(restaurant_id, item)` |
 | **Ordering** | `CustomerRepository` | `SqliteCustomerRepository` | `find_by_id(customer_id)`, `find_by_email(email)`, `exists_by_email(email)`, `create(customer)` |
 | **Ordering** | `CartRepository` | `SqliteCartRepository` | `find_by_customer_id(customer_id)`, `save(cart)`, `clear(customer_id)` |
-| **Ordering** | `OrderRepository` | `SqliteOrderRepository` | `find_by_id(order_id)`, `find_by_customer_id(customer_id)`, `find_by_restaurant_id(restaurant_id, status)`, `next_order_id()`, `save(order)` |
+| **Ordering** | `OrderRepository` | `SqliteOrderRepository` | `find_by_id(order_id)`, `find_by_customer_id(customer_id)`, `find_by_restaurant_id(restaurant_id, status)`, `next_order_id()`, `save(order)`, `save_order_and_clear_cart(order, customer_id)` |
 | **Ordering** | `DistrictRepository` | `SqliteDistrictRepository` | `is_known_district(name)`, `canonical_name(name)`, `distance_km(from_district, to_district)` |
 | **Ordering** | `CatalogGateway` | `HttpxCatalogGateway` | `get_item_with_restaurant(item_id)`, `get_restaurant_menu(restaurant_id)`, `is_restaurant_open(restaurant_id, at)` |
 | **Ordering** | `DeliveryGateway` | `HttpxDeliveryGateway` | `request_assignment(order_id, restaurant_district, customer_district)` |
-| **Delivery** | `CourierRepository` | `SqliteCourierRepository` | `find_all()`, `find_by_id(courier_id)`, `save(courier)`, `find_active_job(courier_id)`, `save_active_job(...)`, `delete_active_job(order_id)` |
-| **Delivery** | `WaitingQueueRepository` | `SqliteWaitingQueueRepository` | `enqueue(entry)`, `peek_oldest()`, `dequeue_oldest()`, `contains_order(order_id)` |
+| **Delivery** | `CourierRepository` | `SqliteCourierRepository` | `find_by_id(courier_id)`, `find_all()`, `find_job_by_order(order_id)`, `save(courier)`, `assign_job(courier, job)`, `complete_job(courier, order_id)` |
+| **Delivery** | `WaitingQueueRepository` | `SqliteWaitingQueueRepository` | `enqueue(entry)`, `peek()`, `remove(order_id)`, `contains(order_id)` |
 | **Delivery** | `DistrictRepository` | `SqliteDistrictRepository` | `is_known_district(name)`, `distance_km(from_district, to_district)` |
 | **Delivery** | `OrderingGateway` | `HttpxOrderingGateway` | `mark_picked_up(order_id, courier_id)`, `mark_delivered(order_id, courier_id)`, `assign_courier(order_id, courier_id)` |
 
@@ -62,7 +63,7 @@ Each service's `Database` helper (`services/<name>/dal/database.py`) executes th
 - **No ORM:** Zero imports of `sqlalchemy`, `sqlmodel`, `peewee`, `django`, `tortoise`, or `pony`.
 - **No Pydantic in DAL or Domain:** Pydantic models live exclusively in `services/<name>/api/schemas.py`. DAL repositories explicitly extract named columns (`row["subtotal"]`, `Decimal(row["unit_price"])`, `OrderStatus(row["status"])`) and explicitly bind parameters on `INSERT`/`UPDATE`.
 - **No `pickle` or `__dict__`:** Money values are stored as canonical 2-decimal `TEXT` (`"29.00"`), booleans as `INTEGER` (`0`/`1`), enums as string names (`"ACCEPTED"`), and `None` as SQL `NULL`.
-- **Atomicity & Transactions:** Multi-table writes (such as inserting an `Order` plus its `order_lines` and deleting the customer's `carts`/`cart_lines` on checkout) execute inside **one SQLite transaction** (`with conn:`). If any statement fails, SQLite rolls back the entire unit of work.
+- **Atomicity & Transactions:** Multi-table writes (such as `save_order_and_clear_cart` inserting an `Order` plus its `order_lines` and deleting the customer's `carts`/`cart_lines` on checkout) execute inside **one SQLite transaction** (`with self._db.transaction() as conn:`), which commits on success, rolls back on error, and unconditionally closes the `sqlite3.Connection`.
 
 ---
 
