@@ -26,10 +26,12 @@ package "services.delivery.dal" {
         - _seed_districts_path : Path
         + __init__(db_path : Path, seed_couriers_path : Path, seed_districts_path : Path) : None
         + connect() : sqlite3.Connection
+        + transaction() : Iterator[sqlite3.Connection]
         + initialize() : None
         - _create_schema(conn : sqlite3.Connection) : None
         - _seed_couriers_if_empty(conn : sqlite3.Connection) : None
         - _seed_districts_if_empty(conn : sqlite3.Connection) : None
+        - _read_json(path : Path) : dict
     }
 
     class SqliteCourierRepository {
@@ -41,6 +43,7 @@ package "services.delivery.dal" {
         + save(courier : Courier) : None
         + assign_job(courier : Courier, job : DeliveryJob) : None
         + complete_job(courier : Courier, order_id : int) : None
+        - {static} _update_courier_row(conn : sqlite3.Connection, courier : Courier) : None
         - _to_courier(row : sqlite3.Row) : Courier
         - _to_job(row : sqlite3.Row) : DeliveryJob
     }
@@ -68,6 +71,7 @@ package "services.delivery.dal" {
         + assign_courier(order_id : int, courier_id : str) : None
         + mark_picked_up(order_id : int, courier_id : str) : None
         + mark_delivered(order_id : int, courier_id : str) : DeliveredOrder
+        + close() : None
         - _post(path : str, body : dict[str, str | int]) : dict[str, object]
         - _translate_refusal(response : httpx.Response) : DomainError
     }
@@ -139,6 +143,7 @@ SqliteCourierRepository ..> active_jobs : parameterised SQL
 SqliteWaitingQueueRepository ..> waiting_queue : parameterised SQL
 SqliteDistrictRepository ..> district_distances : parameterised SQL
 SqliteCourierRepository ..> DataAccessError : raises
+DeliveryDatabase ..> DataAccessError : raises
 HttpxOrderingGateway ..> OrderingApi : HTTP + timeout
 
 note bottom of DeliveryDatabase
@@ -146,6 +151,7 @@ note bottom of DeliveryDatabase
   (every courier online = 0, active_order_id = NULL) and
   districts.json ONLY when the tables are empty, so runtime
   changes survive a restart. districts.json is never modified.
+  transaction() = context manager: commit on success, rollback on error, always close.
   Same-district distance = rows (a, a, 2.0); every pair is stored both ways.
 end note
 

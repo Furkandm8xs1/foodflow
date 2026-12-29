@@ -80,6 +80,7 @@ package "services.delivery.domain.models" {
 
 package "services.delivery.domain.errors" {
     class DomainError {
+        + {static} default_code : str
         + message : str
         + code : str
         + __init__(message : str, code : str | None = None) : None
@@ -113,6 +114,8 @@ end note
 note bottom of DomainError
   Domain failures are exceptions in domain words. The API tier maps them to
   400 / 404 / 409 / 503 in ONE place (ErrorMapper) — the domain knows no HTTP.
+  Machine codes (default_code, same in all 3 services): ValidationError = VALIDATION_ERROR,
+  NotFoundError = NOT_FOUND, ConflictError = CONFLICT, ServiceUnavailableError = SERVICE_UNAVAILABLE.
 end note
 
 @enduml

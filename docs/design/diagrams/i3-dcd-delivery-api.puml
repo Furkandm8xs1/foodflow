@@ -39,9 +39,15 @@ package "services.delivery.domain" {
     interface Clock <<interface>> {
         + now() : datetime
     }
+
+    interface OrderingGateway <<interface>>
 }
 
 package "services.delivery.api.schemas" {
+    class ErrorResponse <<Pydantic DTO>> {
+        + detail : str
+        + code : str
+    }
     class LoginRequest <<Pydantic DTO>> {
         + courierId : str
         + pin : str
@@ -90,12 +96,16 @@ package "services.delivery.api.schemas" {
         + time : str
     }
     CourierResponse <|-- CourierStatusResponse
+    HealthResponse -[hidden]down-> ErrorResponse
+    LoginRequest -[hidden]down-> PickupResponse
+    AssignmentRequest -[hidden]down-> JobResponse
 }
 
 package "services.delivery.api.routes" {
-    class DeliveryRouter <<FastAPI Router>> {
-        - _service : DeliveryService
-        + __init__(service : DeliveryService) : None
+    class "create_delivery_router()" as DeliveryRouter <<module function>> {
+        + create_delivery_router(service : DeliveryService) : APIRouter
+        + register_error_handling(app : FastAPI, logger : logging.Logger) : None
+        .. route handlers (closures over `service`) ..
         + health() : HealthResponse
         + list_couriers() : list[CourierResponse]
         + login(body : LoginRequest) : CourierResponse
@@ -109,11 +119,15 @@ package "services.delivery.api.routes" {
 
     class ErrorMapper <<Pure Fabrication>> {
         + STATUS_BY_ERROR : dict[type[DomainError], int]
+        - _log : logging.Logger
+        + __init__(logger : logging.Logger) : None
         + map_domain_error(request : Request, exc : DomainError) : JSONResponse
+        + map_invalid_request(request : Request, exc : RequestValidationError) : JSONResponse
     }
 
     class RequestLogger <<Pure Fabrication>> {
         - _log : logging.Logger
+        + __init__(logger : logging.Logger) : None
         + log_request(request : Request, call_next : Callable[[Request], Awaitable[Response]]) : Response
     }
 }
@@ -129,14 +143,17 @@ package "services.delivery.main" {
         + now() : datetime
     }
 
-    class DeliveryAppFactory <<Composition Root>> {
-        + {static} build_app() : FastAPI
-        + {static} create_app(service : DeliveryService) : FastAPI
-        + {static} make_clock(foodflow_time : str | None) : Clock
+    class "main.py" as DeliveryAppFactory <<Composition Root (module functions)>> {
+        + create_app(db_path : Path | None = None, seed_data_dir : Path | None = None,
+        {method}      log_path : Path | None = None, clock : Clock | None = None,
+        {method}      ordering_gateway : OrderingGateway | None = None,
+        {method}      service : DeliveryService | None = None) : FastAPI
+        + make_clock(foodflow_time : str | None) : Clock
+        + configure_logger(log_path : Path) : logging.Logger
     }
 }
 
-DeliveryRouter --> "1" DeliveryService : _service
+DeliveryRouter --> "1" DeliveryService : service (closure)
 DeliveryRouter ..> LoginRequest : parses
 DeliveryRouter ..> AssignmentRequest : parses
 DeliveryRouter ..> CourierResponse : returns
@@ -147,9 +164,10 @@ DeliveryRouter ..> PickupResponse : returns
 DeliveryRouter ..> DeliverResponse : returns
 DeliveryRouter ..> HealthResponse : returns
 ErrorMapper ..> DomainError : maps to 400 / 404 / 409 / 503
+ErrorMapper ..> ErrorResponse : builds
 SystemClock ..|> Clock
 OffsetClock ..|> Clock
-DeliveryAppFactory ..> DeliveryRouter : <<create>>
+DeliveryAppFactory ..> DeliveryRouter : calls create_delivery_router
 DeliveryAppFactory ..> ErrorMapper : registers
 DeliveryAppFactory ..> RequestLogger : registers
 DeliveryAppFactory ..> DeliveryService : <<create>> and wires
@@ -160,19 +178,26 @@ note bottom of DeliveryRouter
   **Thin API tier:** every route = parse (Pydantic) -> ONE DeliveryService call -> convert to a DTO.
   No business rule, no SQL. Pydantic models are used for requests/responses ONLY, never stored.
   Error codes documented per route (400 / 404 / 409 / 503) so they appear in /openapi.json (D3).
+  A module-level factory function (team convention, as in Catalog/Ordering), not a class.
 end note
 
 note bottom of ErrorMapper
-  ValidationError -> 400, NotFoundError -> 404, ConflictError -> 409,
-  ServiceUnavailableError -> 503. One body for all: {"detail": "..."}.
+  ValidationError -> 400, NotFoundError -> 404,
+  ConflictError -> 409, ServiceUnavailableError -> 503.
+  One body for all: {"detail": "...", "code": "..."}.
+  FastAPI's own 422 (RequestValidationError) becomes
+  400 / INVALID_REQUEST team-wide (review finding V5).
   Every refusal is logged to logs/delivery.log (F18).
 end note
 
 note bottom of DeliveryAppFactory
-  **Composition Root (SOLID DIP, dependency injection):** the ONLY place that names concrete classes.
-  Reads DB_PATH, SEED_DATA_DIR, LOG_PATH, ORDERING_URL, HTTP_TIMEOUT_SECONDS and FOODFLOW_TIME
-  (env vars), builds DeliveryDatabase -> Sqlite repositories -> HttpxOrderingGateway ->
-  CourierDispatcher -> DeliveryService -> FastAPI app. Start: uvicorn services.delivery.main:app --port 8003.
+  **Composition Root (SOLID DIP, dependency injection):**
+  the ONLY place that names concrete classes. Reads DB_PATH, SEED_DATA_DIR,
+  LOG_PATH, ORDERING_URL, HTTP_TIMEOUT_SECONDS, FOODFLOW_TIME (env vars),
+  builds DeliveryDatabase -> Sqlite repositories -> HttpxOrderingGateway ->
+  CourierDispatcher -> DeliveryService -> FastAPI app.
+  Tests inject ordering_gateway / clock / service.
+  Start: uvicorn services.delivery.main:create_app <U+002D><U+002D>factory <U+002D><U+002D>port 8003 (this is what the Dockerfile runs).
 end note
 
 @enduml
