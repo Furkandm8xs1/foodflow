@@ -49,7 +49,7 @@ On Windows use `.venv\Scripts\pip` and `.venv\Scripts\python` instead of `.venv/
 .venv/bin/python -m pytest
 ```
 
-This runs all 120 tests: Catalog 33, Ordering 16, Delivery 56, client 12 and 3 infrastructure tests. You can also run one service at a time, for example `.venv/bin/python -m pytest services/delivery`. The tests use a fixed clock, temporary SQLite files and fake gateways, so they never need a running service.
+This runs all 123 tests: Catalog 33, Ordering 16, Delivery 56, client 12, 3 cross-service contract tests and 3 infrastructure tests. You can also run one service at a time, for example `.venv/bin/python -m pytest services/delivery`. The tests use a fixed clock, temporary SQLite files and fake gateways, so they never need a running service.
 
 ## Start the services
 
@@ -169,7 +169,7 @@ services/
 ├── ordering/       # Ordering service (8002): api/, domain/, dal/, tests/, main.py, Dockerfile
 └── delivery/       # Delivery service (8003): api/, domain/, dal/, tests/, main.py, Dockerfile
 client/             # HTTP-only console client: cli.py, api_client.py, formatter.py, tests/
-tests/              # Infrastructure tests
+tests/              # Cross-service contract & infrastructure tests
 data/               # Read-only seed data (restaurants.json, districts.json, couriers.json)
 runtime/            # SQLite files, one per service (gitignored)
 logs/               # One log file per service (gitignored)

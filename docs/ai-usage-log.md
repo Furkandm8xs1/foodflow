@@ -61,6 +61,11 @@ This log records how AI tools were used under team direction during **Iteration 
 - **Changed / Rejected & Why:**
   - PDF: the rendered pages were checked by eye and three problems were fixed before delivery: two diagrams were cut at PlantUML's default 4096 px limit, wide diagrams on landscape pages left empty portrait pages behind them, and lists right after a paragraph were merged into one line. The build script was kept out of the repository because it is a one-off tool, not part of the system.
   - The AI never committed or pushed; every change was reviewed, committed and pushed by Ediz.
+
+#### 9. Phase 4 — Java-to-Python Porting Report Section, Catalog DCD/Test Traceability & GRASP/SOLID Verification (Gemini — Mustafa Örnek)
+- **Asked:** Structuring the Iteration 3 Java-to-Python idiomatic porting comparison (`@dataclass(frozen=True)`, `@property`, `typing.Protocol`, `StrEnum`, `Decimal`, hand-written `sqlite3` transactions) and Catalog Service GRASP/SOLID verification (`docs/design/i3-pythonic-porting-and-catalog.md`) for D8 `I3-report.pdf`, plus auditing `i3-dcd-catalog.puml`, `i3-dcd-catalog.md`, `dal-design.md`, and `docs/analysis/README.md` against the final merged codebase.
+- **Kept:** Side-by-side Java 21 vs. Python 3.12+ idiom table grounded in concrete Catalog, Ordering, and Delivery classes, the 33-test Catalog rule-to-`pytest` matrix in `i3-dcd-catalog.md`, and exact helper method synchronization (`DomainError.default_code`, `CatalogDatabase.db_path`, `ErrorMapper.status_for`, `CatalogRouter.build_api_router`) in `i3-dcd-catalog.puml` / `.png`.
+- **Changed / Rejected & Why:** Documented honest Catalog design trade-offs (eager aggregate loading of `opening_hours` and `menu_items` in `SqliteRestaurantRepository._load_restaurant`, and direct `CatalogService` injection in `CatalogRouter`) rather than claiming idealized abstractions, and updated stale Iteration 2 references in `docs/analysis/README.md` and `dal-design.md` to match the 123-test final repository state.
 ---
 
 ## Part 1 — Iteration 2 AI Usage Log

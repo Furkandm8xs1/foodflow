@@ -1,0 +1,60 @@
+# Java-to-Python Idiomatic Porting & Catalog Service Verification (Input for D8 `I3-report.pdf`)
+
+> **Author:** Mustafa Örnek (`@mstfornek`) — **Date:** 2026-12-29  
+> **Change Log (Iteration 2 → Iteration 3):** Documented the team-wide Java 21 → Python 3.12+ idiomatic porting strategy required by Deliverable **D8** (`I3-report.pdf`, *"what changed from Java to Python and why"*), traced the Iteration 2 Catalog monolith classes to the standalone **Catalog Microservice (`services/catalog/`, port `8001`)**, and verified every GRASP and SOLID claim in `services/catalog/` against the final codebase (`33` Catalog `pytest` tests; `123` repository tests total).
+
+---
+
+## 1. What Changed from Java (Iteration 2) to Python 3.12+ (Iteration 3) and Why
+
+Rather than translating Iteration 2 Java classes line by line ("Java written in Python"), we redesigned every tier using idiomatic **Python 3.12+** constructs while preserving 100% of the domain responsibilities, features (`F1–F18`), and business rules (`BR-1..BR-18`):
+
+| Concern | Iteration 2 (Java 21 Monolith) | Iteration 3 (Python 3.12+ Microservices) | Why We Changed It |
+|---|---|---|---|
+| **Immutable Value Objects** | Verbose classes with `private final` fields, explicit constructors, getters, and manual `equals`/`hashCode` (`OpeningHours`, `DeliveryAddress`, `OrderLine`, `CartSummary`). | `@dataclass(frozen=True)` with `__post_init__` invariant guards (`Money` and `OpeningHours` in Catalog; `DeliveryAddress`, `OrderLine`, `CartItemEntry` in Ordering; `DeliveryJob`, `WaitingEntry` in Delivery). | Eliminates boilerplate while guaranteeing immutability and structural value equality out of the box (`BR-1`, `BR-5`, `BR-7`, `BR-10`). |
+| **Encapsulated Entities & Accessors** | `getId()`, `getPrice()`, `isAvailable()`, `setAvailable(boolean)` getter/setter methods across `Restaurant`, `MenuItem`, `Order`, `Courier`. | Private `_field` state exposed via read-only `@property` attributes (`restaurant.id`, `item.price`, `item.available`, `courier.online`); mutations happen exclusively through rule-checking methods (`change_price`, `set_available`, `add_menu_item`, `go_online`, `accept`). | Follows Python attribute access idioms without exposing raw public fields that could bypass `BR-1`, `BR-13/14`, or `BR-16`. |
+| **Ports & Dependency Inversion (SOLID DIP)** | Nominal `interface` declarations (`RestaurantRepository`, `OrderRepository`, `CourierRepository`, `AuditLogger`) requiring explicit `implements` clauses in DAL and test fakes. | Structural `typing.Protocol` interfaces in each service's `domain/ports.py` (`Clock`, `*Repository`, `CatalogGateway`, `DeliveryGateway`, `OrderingGateway`, `OrderingUseCases`). | Decouples `domain/` completely from `dal/`, `sqlite3`, `httpx`, and `fastapi`; lightweight `pytest` fakes (`_FixedClock`, `_FakeRestaurantRepository`, `FakeCatalogGateway`) satisfy contracts structurally without inheritance coupling. |
+| **Enumerations & Type Safety** | Java `enum` (`OrderStatus`, `DayOfWeek`) and `Optional<T>` return wrappers without null-union syntax. | `enum.StrEnum` (`DayOfWeek`, `OrderStatus`, `AssignmentStatus`) and full Python 3.12 union/generic type annotations (`Restaurant \| None`, `list[MenuItem]`, `dict[DayOfWeek, OpeningHours]`). | `StrEnum` serializes cleanly to SQLite `TEXT` and JSON strings (`"PLACED"`, `"FRIDAY"`) while keeping exhaustive enum validation; PEP 604 `X \| None` keeps repository signatures concise and explicit. |
+| **Monetary Arithmetic (`BR-5`)** | `BigDecimal` arithmetic scattered with `setScale(2, RoundingMode.HALF_UP)` calls. | `decimal.Decimal` quantized with `ROUND_HALF_UP` to `0.01` (`Money` frozen value object in Catalog; `quantize_money` helper in Ordering), serialized as 2-decimal strings (`"150.00"`). | Avoids IEEE-754 binary `float` rounding drift and matches both SQLite `TEXT` columns and `camelCase` REST JSON contracts identically. |
+| **Persistence & Transactions (`BR-18`)** | Custom `JsonFileStore` temp-file atomic moves + `*JsonMapper` classes rewriting whole `data/state/*.json` files in one shared folder. | Standard-library `sqlite3` with hand-written `?`-parameterised SQL, `sqlite3.Row` column mapping, `PRAGMA foreign_keys = ON`, and `with conn:` transaction context managers — one `.db` file per service (`catalog.db`, `ordering.db`, `delivery.db`). | Provides multi-row ACID transactions (e.g., saving an order and clearing the cart atomically) and strict database-per-service isolation with zero ORM, zero `pickle`, and zero `__dict__` or Pydantic persistence. |
+| **API Boundary, Clock & Logging** | Single `App.java` entrypoint (`--time=`, `java.time.Clock`), in-process `ConsoleUI` calling controllers directly, and a single `FileAuditLogger` (`logs/foodflow.log`). | FastAPI `--factory` composition roots (`create_app`), Pydantic v2 DTOs translating `camelCase` JSON ↔ `snake_case` Python, `FOODFLOW_TIME`-seeded `OffsetClock`, per-service `logging` (`logs/catalog.log`, `logs/ordering.log`, `logs/delivery.log`), and stateless `httpx` `ConsoleClient`. | Enforces thin HTTP adapters (`400/404/409/503` uniform `{"detail", "code"}` envelope) while keeping all domain logic framework-free and independently testable. |
+
+---
+
+## 2. Catalog Service (`8001`) Java-to-Python Traceability (`iteration-2` → `services/catalog/`)
+
+| Iteration 2 (Java Monolith) | Iteration 3 (`services/catalog/`) | Rationale for Change |
+|---|---|---|
+| `foodflow.domain.model.Restaurant` + folded owner PIN check | `domain/models.py` → `Restaurant` (`@property` accessors, `verify_owner_pin`, `is_open_at`, `matches_filter`, `find_item`, `add_menu_item`, `update_menu_item`) | Single aggregate root owning opening hours (`BR-10`), Turkish-diacritic-insensitive filtering (`F2/F3`), owner PIN verification, sequential item ID generation (`R01-07`, `F8`), and live menu updates (`BR-17`). |
+| `foodflow.domain.model.OpeningHours` + `java.time.DayOfWeek` | `domain/models.py` → `OpeningHours` (`@dataclass(frozen=True)`) + `DayOfWeek` (`StrEnum` with `from_datetime` & `previous_day`) | Immutable value object encapsulating `is_overnight`, `is_open_on_same_day`, and `is_open_carry_over_next_day` (`11:00-02:00`, `BR-10`). |
+| `foodflow.domain.model.MenuItem` + `BigDecimal` prices | `domain/models.py` → `MenuItem` + `Money` (`@dataclass(frozen=True)`) | `Money.positive` enforces strictly positive 2-decimal `TL` prices (`BR-1`) at construction and in `MenuItem.change_price`. |
+| `CustomerController` (browse/menu) & `OwnerController` (login/menu) | `domain/service.py` → `CatalogService` + `api/routes.py` → `CatalogRouter`, `ErrorMapper` | Split domain use-case coordination (`CatalogService`) from HTTP transport and `400/404/409` status mapping (`CatalogRouter` + `ErrorMapper`). Added `GET /items/{itemId}` so Ordering resolves item + parent restaurant openness in one round-trip. |
+| `RestaurantRepository` (`interface`) + `java.time.Clock` | `domain/ports.py` → `RestaurantRepository` (`Protocol`) + `Clock` (`Protocol`) | Zero framework/DB imports inside `services/catalog/domain/`; domain unit tests inject `_FakeRestaurantRepository` and `_FixedClock`. |
+| `JsonRestaurantRepository` + `RestaurantJsonMapper` | `dal/database.py` → `CatalogDatabase` + `dal/repository.py` → `SqliteRestaurantRepository` | Hand-written `?`-parameterised SQL over `restaurants`, `opening_hours`, and `menu_items` in `catalog.db`; seeds read-only `data/restaurants.json` once when empty and rejects corrupted files/rows with `DataAccessError` (`BR-18`). |
+
+---
+
+## 3. GRASP & SOLID Verification — Catalog Service (`8001`)
+
+*(Complements Delivery's class-level verification in [`i3-grasp-solid-verification.md`](i3-grasp-solid-verification.md) for the Catalog bounded context.)*
+
+### 3.1 GRASP Principles in `services/catalog/`
+
+| Principle | Target Class / Module | Code & Test Evidence | Status |
+|---|---|---|---|
+| **Information Expert** | `Restaurant`, `OpeningHours`, `MenuItem`, `Money` (`domain/models.py`) | `OpeningHours` owns interval bounds and evaluates overnight carry-over (`BR-10`); `Restaurant` owns `_opening_hours`, `_owner_pin`, and `_menu`; `MenuItem` and `Money` guard `price > 0` (`BR-1`) and live availability (`BR-17`). Verified by `test_domain.py` (`15` unit tests). | **OK** |
+| **Creator** | `Restaurant.add_menu_item` (`domain/models.py`) | `Restaurant` aggregates `MenuItem` instances and computes the next collision-free sequential ID (`f"{self._id}-{next_number:02d}"`, e.g., `R01-07`) before appending to `_menu`. Verified by `test_add_menu_item_generates_sequential_id_and_preserves_state_on_error`. | **OK** |
+| **Controller** | `CatalogService` (`domain/service.py`) | Receives every system operation from `CatalogRouter` (`list_restaurants`, `get_restaurant`, `is_restaurant_open`, `get_item_with_restaurant`, `authenticate_owner`, `add_menu_item`, `update_menu_item`). FastAPI handlers contain zero `if` rules or SQL. | **OK** |
+| **Pure Fabrication** | `CatalogDatabase`, `SqliteRestaurantRepository` (`dal/`), `ErrorMapper` (`api/routes.py`) | Invented infrastructure/adapter classes keeping SQLite schema/seeding and HTTP `400/404/409` JSON formatting out of `Restaurant` and `CatalogService`. | **OK** |
+| **Low Coupling & High Cohesion** | `services/catalog/domain/*` | `domain/` imports only Python standard library (`dataclasses`, `datetime`, `decimal`, `enum`, `typing`). Catalog is a leaf service with zero imports or HTTP calls to Ordering or Delivery. | **OK** |
+| **Indirection & Protected Variations** | `Clock` & `RestaurantRepository` (`domain/ports.py`) | Shield domain rules from wall-clock nondeterminism (`FOODFLOW_TIME` vs. `_FixedClock`) and SQLite storage details (`SqliteRestaurantRepository` vs. `_FakeRestaurantRepository`). | **OK** |
+
+### 3.2 SOLID Principles & Honest Trade-Offs in `services/catalog/`
+
+| Principle | How It Holds in `services/catalog/` | Honest Limit / Trade-Off |
+|---|---|---|
+| **S — Single Responsibility** | `models.py` enforces Catalog business invariants; `service.py` orchestrates repository + clock; `dal/` handles SQLite DDL/seeding/queries; `api/` maps Pydantic DTOs, logs to `logs/catalog.log`, and translates errors. | `SqliteRestaurantRepository._load_restaurant` loads a restaurant together with its `opening_hours` and `menu_items`. Appropriate and fast for 6–50 items per restaurant, though a thousand-item catalog would paginate menu queries separately. |
+| **O — Open/Closed** | Adding a new persistence backend (e.g., PostgreSQL) or clock implementation requires only a new class satisfying `RestaurantRepository` or `Clock` with zero edits to `domain/`. | `ErrorMapper.status_for` maps `DomainError` subclasses via `isinstance` branches (`404`, `409`, `400`); new HTTP error categories require one branch in `ErrorMapper`. |
+| **L — Liskov Substitution** | `_FakeRestaurantRepository` (`test_domain.py`) and `SqliteRestaurantRepository` (`test_dal.py`) both honor case-insensitive ID lookup (`r01` → `R01`), return `None` when missing, and persist only on explicit `save_menu_item`. | Verified across `test_domain.py` (fake repo) and `test_api.py` / `tests/test_contracts.py` (real SQLite repo). |
+| **I — Interface Segregation** | `Clock` exposes 1 method (`now()`); `RestaurantRepository` exposes only the 4 methods `CatalogService` actually calls (`list_all`, `find_by_id`, `find_by_item_id`, `save_menu_item`). | `save_menu_item` uses SQLite `ON CONFLICT(id) DO UPDATE` upsert so add and update share one cohesive repository operation without bloating the port. |
+| **D — Dependency Inversion** | `CatalogService` depends exclusively on `domain/ports.py` `Protocol`s; concrete `CatalogDatabase`, `SqliteRestaurantRepository`, and `OffsetClock` are instantiated only in `main.py` (`CatalogAppFactory.create_app`). | `CatalogRouter` takes `CatalogService` directly (rather than a separate use-case `Protocol` as in Ordering) because both live inside the same microservice and API tests exercise the full stack through `create_app(clock=...)`. |

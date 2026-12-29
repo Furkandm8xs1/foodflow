@@ -2,6 +2,7 @@
 
 > **Change Log (Iteration 2 → Iteration 3):**
 > - **2026-12-26 (Furkan Ali Çetin):** Migrated the Iteration 2 Java JSON-file DAL (`foodflow.dal` + `data/state/*.json`) to Python 3.12+ **hand-written `sqlite3` repositories** with **one isolated SQLite database per microservice** (`catalog.db`, `ordering.db`, `delivery.db`). Added concrete `httpx` cross-service gateway specifications (`HttpxCatalogGateway`, `HttpxDeliveryGateway`, `HttpxOrderingGateway`) behind domain-owned `Protocol` interfaces, atomic transaction rules preventing half-saves on `503` downstream failures, and explicit prohibition enforcement (no ORM, no Pydantic-as-DB, no `pickle`, no `__dict__`).
+> - **2026-12-29 (Mustafa Örnek):** Synced `RestaurantRepository` operation names in Section 2 (`list_all()`, `save_menu_item(restaurant_id, item)` upsert) with the implemented `services/catalog/domain/ports.py` contract.
 
 *Owner: Furkan Ali Çetin — reviewed by Team 11 before the `i3-design` tag.*  
 *Diagrams: [`diagrams/i3-component-diagram.puml`](diagrams/i3-component-diagram.puml) · [`diagrams/i3-dcd-ordering-dal-api.puml`](diagrams/i3-dcd-ordering-dal-api.puml) · [`diagrams/package-diagram.puml`](diagrams/package-diagram.puml)*
@@ -28,7 +29,7 @@ Every service defines its own repository and gateway `Protocol`s inside `service
 
 | Service | Protocol Interface (`domain/ports.py`) | Concrete Implementation (`dal/`) | Core Operations |
 |---|---|---|---|
-| **Catalog** | `RestaurantRepository` | `SqliteRestaurantRepository` | `find_all()`, `find_by_id(restaurant_id)`, `find_by_item_id(item_id)`, `save_menu_item(...)`, `update_menu_item(...)` |
+| **Catalog** | `RestaurantRepository` | `SqliteRestaurantRepository` | `list_all()`, `find_by_id(restaurant_id)`, `find_by_item_id(item_id)`, `save_menu_item(restaurant_id, item)` |
 | **Ordering** | `CustomerRepository` | `SqliteCustomerRepository` | `find_by_id(customer_id)`, `find_by_email(email)`, `exists_by_email(email)`, `create(customer)` |
 | **Ordering** | `CartRepository` | `SqliteCartRepository` | `find_by_customer_id(customer_id)`, `save(cart)`, `clear(customer_id)` |
 | **Ordering** | `OrderRepository` | `SqliteOrderRepository` | `find_by_id(order_id)`, `find_by_customer_id(customer_id)`, `find_by_restaurant_id(restaurant_id, status)`, `next_order_id()`, `save(order)` |
