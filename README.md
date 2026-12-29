@@ -169,7 +169,7 @@ services/
 ├── ordering/       # Ordering service (8002): api/, domain/, dal/, tests/, main.py, Dockerfile
 └── delivery/       # Delivery service (8003): api/, domain/, dal/, tests/, main.py, Dockerfile
 client/             # HTTP-only console client: cli.py, api_client.py, formatter.py, tests/
-tests/              # Cross-service contract & infrastructure tests
+tests/              # Cross-service contract tests (bonus) and infrastructure tests
 data/               # Read-only seed data (restaurants.json, districts.json, couriers.json)
 runtime/            # SQLite files, one per service (gitignored)
 logs/               # One log file per service (gitignored)
@@ -188,6 +188,8 @@ requirements.txt, pyproject.toml
 - **Python DCDs (D4):** [Catalog](docs/design/i3-dcd-catalog.md), [Ordering](docs/design/i3-dcd-ordering.md), [Delivery](docs/design/i3-dcd-delivery.md)
 - **Sequence diagrams (D5) and other diagrams:** [`docs/design/diagrams/`](docs/design/diagrams/)
 - **Design overview:** [`docs/design/README.md`](docs/design/README.md)
+- **Design-to-code traceability (D8):** [`docs/design/i3-design-to-code.md`](docs/design/i3-design-to-code.md)
+- **Java-to-Python porting & Catalog verification (D8):** [`docs/design/i3-pythonic-porting-and-catalog.md`](docs/design/i3-pythonic-porting-and-catalog.md)
 - **Iteration plan and roles:** [`docs/iteration-plan.md`](docs/iteration-plan.md)
 - **Sample run:** [`docs/sample-run.txt`](docs/sample-run.txt)
 - **AI usage log:** [`docs/ai-usage-log.md`](docs/ai-usage-log.md)
