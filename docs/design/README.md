@@ -13,7 +13,9 @@
 - **Three-Tier & Package Architecture Rationale:** [`architecture.md`](architecture.md)
 - **Updated Package Diagram:** [`diagrams/package-diagram.puml`](diagrams/package-diagram.puml) · [`diagrams/package-diagram.png`](diagrams/package-diagram.png)
 - **SQLite Per-Service DAL & `httpx` Gateway Design:** [`dal-design.md`](dal-design.md)
-- **Design Decisions & Changes During Coding:** [`i3-design-decisions.md`](i3-design-decisions.md)
+- **Design Decisions & Changes During Coding (D8 Report Input):** [`i3-design-decisions.md`](i3-design-decisions.md)
+- **Java-to-Python Porting & Catalog GRASP/SOLID Verification (D8 Report Input):** [`i3-pythonic-porting-and-catalog.md`](i3-pythonic-porting-and-catalog.md)
+- **Delivery GRASP/SOLID & Mechanical Architecture Verification:** [`i3-grasp-solid-verification.md`](i3-grasp-solid-verification.md)
 - **Design-to-Code Traceability Table (D8 Report Input):** [`i3-design-to-code.md`](i3-design-to-code.md)
 - **Python Developer & Folder Contract:** [`../guides/i3-python-dev-guide.md`](../guides/i3-python-dev-guide.md)
 

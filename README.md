@@ -189,6 +189,7 @@ requirements.txt, pyproject.toml
 - **Sequence diagrams (D5) and other diagrams:** [`docs/design/diagrams/`](docs/design/diagrams/)
 - **Design overview:** [`docs/design/README.md`](docs/design/README.md)
 - **Design-to-code traceability (D8):** [`docs/design/i3-design-to-code.md`](docs/design/i3-design-to-code.md)
+- **Java-to-Python porting & Catalog verification (D8):** [`docs/design/i3-pythonic-porting-and-catalog.md`](docs/design/i3-pythonic-porting-and-catalog.md)
 - **Iteration plan and roles:** [`docs/iteration-plan.md`](docs/iteration-plan.md)
 - **Sample run:** [`docs/sample-run.txt`](docs/sample-run.txt)
 - **AI usage log:** [`docs/ai-usage-log.md`](docs/ai-usage-log.md)
