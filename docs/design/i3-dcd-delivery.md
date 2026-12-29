@@ -7,6 +7,11 @@
 >   - The FIFO waiting queue became its own port (`WaitingQueueRepository`) backed by the `waiting_queue` table of `delivery.db`.
 >   - Persistence moved from shared JSON state files to a hand-written `sqlite3` DAL owning `delivery.db` (own copy of `couriers.json` / `districts.json` seed data).
 >   - Added the cross-service failure behaviour required by the brief (timeouts, `503`, no half-save).
+> - **2026-12-28 (Semih):** Synchronised the diagrams and this document with the implemented code (`services/delivery/`, PR #53) and the updated API contract (review findings V1–V5 were accepted by the contract owner on 2026-12-27; V6 is in the dev guide). Details in Section 8. In short:
+>   - API tier: `DeliveryRouter` (class) became the module function `create_delivery_router(service)`; `DeliveryAppFactory` (static class) became the module functions `create_app(...)`, `make_clock(...)`, `configure_logger(...)` in `main.py` (team convention and the Dockerfile's `uvicorn ... --factory`); `ErrorMapper` / `RequestLogger` receive a logger; new `ErrorMapper.map_invalid_request` (FastAPI `422` → `400 INVALID_REQUEST`, V5) and DTO `ErrorResponse`.
+>   - Errors: `DomainError.default_code` with the team-wide machine codes `VALIDATION_ERROR`, `NOT_FOUND`, `CONFLICT`, `SERVICE_UNAVAILABLE`.
+>   - DAL: `DeliveryDatabase.transaction()` (context manager) and `_read_json`, `SqliteCourierRepository._update_courier_row`, `HttpxOrderingGateway.close()`.
+>   - Section 6 now lists the real tests (56) instead of the planned ones; Section 5 records the status of V1–V8; new Section 8 lists every design-to-code deviation; GRASP/SOLID evidence is in [`i3-grasp-solid-verification.md`](i3-grasp-solid-verification.md).
 
 ---
 
@@ -37,7 +42,7 @@ Delivery owns **couriers, their online state / district / single job, the FIFO w
 | **Domain Selection**<br>`domain/dispatcher.py` | `CourierDispatcher` | `BR-15` (nearest free online courier, tie → lowest id) | **GRASP Pure Fabrication & Low Coupling:** needs all couriers + all distances, which no single entity owns; it selects only, never writes, never calls another service. |
 | **Domain Coordinator**<br>`domain/service.py`, `domain/errors.py` | `DeliveryService` (`«Controller»`), `DomainError`, `ValidationError`, `NotFoundError`, `ConflictError`, `ServiceUnavailableError` | `F12`–`F14`, `F16`, `BR-15` (FIFO queue), `BR-16` (ownership of the job) | **GRASP Controller; SOLID SRP:** one method per use case, always *validate locally → call Ordering → write*; raises typed exceptions without knowing HTTP. |
 | **DAL & Gateway Tier**<br>`dal/` | `DeliveryDatabase` (`«Pure Fabrication»`), `SqliteCourierRepository`, `SqliteWaitingQueueRepository`, `SqliteDistrictRepository`, `HttpxOrderingGateway` (`«Adapter»`), `DataAccessError` | `BR-18` (Delivery data) | **SOLID DIP / LSP, GRASP Indirection:** hand-written parameterised `sqlite3` (no ORM, no `pickle`, no `__dict__` dump); the gateway translates `httpx` failures into domain exceptions (anti-corruption layer). |
-| **API Tier & Root**<br>`api/`, `main.py` | `DeliveryRouter`, Pydantic DTOs (`schemas.py`), `ErrorMapper`, `RequestLogger`, `SystemClock`, `OffsetClock`, `DeliveryAppFactory` | thin transport & `FOODFLOW_TIME` wiring | **Composition Root (DI); SOLID SRP:** a route = parse → one service call → convert; one place maps exceptions to `400/404/409/503`; every request and refusal is logged to `logs/delivery.log` (`F18`). |
+| **API Tier & Root**<br>`api/`, `main.py` | `create_delivery_router()` (module function), Pydantic DTOs (`schemas.py`), `ErrorMapper`, `RequestLogger`, `SystemClock`, `OffsetClock`, composition root `main.py` (`create_app`, `make_clock`, `configure_logger`) | thin transport & `FOODFLOW_TIME` wiring | **Composition Root (DI); SOLID SRP:** a route = parse → one service call → convert; one place maps exceptions to `400/404/409/503`; every request and refusal is logged to `logs/delivery.log` (`F18`). |
 
 > **Plan vocabulary → diagram names:** the iteration plan's "`WaitingQueue`" is the pair `WaitingQueueRepository` (port) + `WaitingEntry` (value); "`OrderingGateway`" is the port in `domain/ports.py` and `HttpxOrderingGateway` its adapter.
 
@@ -124,21 +129,26 @@ I checked every Delivery endpoint against the brief (`F12–F16`, `BR-14..BR-16`
 | **V7** | **`POST /assignments` idempotency:** Ordering's gateway retries only `GET`s, so a duplicate `POST` should not happen; if it does, Delivery answers `409` (already assigned/queued) — already in the contract. | §4.1 | No change; keep the statement in the Delivery tests. | OK |
 | **V8** | `GET /couriers/{id}/job` returns districts only; order details (items, customer street) are not Delivery's data. | §4.1 | No change; the client reads them from Ordering `GET /orders/{id}` (exists). | OK |
 
+**Status on 2026-12-28.** The contract owner took over V1–V5 in `i3-api-contract.md` (change log entry of 2026-12-27, "from Semih's D3 review V1–V5"): `422` → `400 INVALID_REQUEST` (V5); `404` only for an unknown courier and `409` for a wrong or unassigned order (V2); Ordering's `/delivered` answer is authoritative for `customerDistrict` (V3); `online` with Ordering down → `503` and the courier stays offline (V4); a failed queue step after `/delivered` → `200` with `nextAssignedOrderId: null` (V1). V6 (both directions and same-district rows) is in the dev guide §4.3. V7 and V8 needed no change. The implementation follows the updated contract and has a test for each finding (Section 6).
+
 ---
 
 ## 6. Rule → Class → Test Matrix (Delivery slice of D7)
 
-| Rule | Home class | Planned test (`services/delivery/tests/`) |
-|---|---|---|
-| `BR-15` nearest free online courier | `CourierDispatcher.find_nearest_available` | `test_domain.py`: nearest wins; tie → lowest id (`C01` vs `C06`, brief example); offline / busy couriers ignored |
-| `BR-15` FIFO waiting queue | `DeliveryService.assign_order`, `_dispatch_waiting_to` | queue order `[1001, 1002]`; oldest goes to the courier who comes online / delivers |
-| `BR-16` one job, no offline while busy | `Courier` | busy courier: `assign`, `go_online`, `go_offline` all raise `ConflictError` |
-| `BR-16` only the assigned courier | `DeliveryService._require_own_job` | `C06` picks up order held by `C01` → `409` with `"assigned to C01"` |
-| No half-save (fake `OrderingGateway`) | `DeliveryService.deliver`, `go_online` | gateway raises `ServiceUnavailableError` → courier still holds job / stays offline; queue sync failure → delivery succeeds, queue unchanged |
-| `BR-18` persistence | `SqliteCourierRepository`, `SqliteWaitingQueueRepository`, `DeliveryDatabase` | round trip into a **fresh** repository: seed (all offline), `assign_job`, `complete_job`, queue order survives re-open |
-| API codes `200/409/503` | `DeliveryRouter`, `ErrorMapper` | `TestClient`: normal deliver `200`; wrong courier `409`; fake gateway down `503` |
+All tests are in `services/delivery/tests/`: **56 tests** = `test_courier.py` 15 + `test_domain.py` 17 + `test_dal.py` 8 + `test_gateway.py` 7 + `test_api.py` 9 (the brief's minimum is 10 for the whole project). `test_domain.py` uses **fake ports** (no database, no HTTP); `test_dal.py` uses a real temporary SQLite file; `test_gateway.py` uses `httpx.MockTransport`; `test_api.py` uses FastAPI `TestClient` with a fake Ordering gateway.
 
-> Plan: ~14 meaningful tests for this service (brief minimum is 10 for the whole project).
+| Rule | Home class | Test (file → test name) |
+|---|---|---|
+| `BR-15` nearest free online courier | `CourierDispatcher.find_nearest_available` | `test_domain.py` → `test_dispatcher_picks_the_nearest_online_free_courier`, `test_dispatcher_breaks_a_distance_tie_with_the_lowest_id`, `test_dispatcher_ignores_offline_and_busy_couriers`, `test_assign_order_gives_the_job_to_the_nearest_courier` |
+| `BR-15` FIFO waiting queue | `DeliveryService.assign_order`, `_dispatch_waiting_to`, `_serve_waiting_orders` | `test_domain.py` → `test_assign_order_without_a_free_courier_queues_the_order`, `test_a_new_order_never_overtakes_the_waiting_queue`, `test_go_online_takes_the_oldest_waiting_order`, `test_deliver_hands_the_next_waiting_order_to_the_free_courier`, `test_go_online_drops_a_stale_queue_entry_and_tries_the_next`; `test_dal.py` → `test_waiting_queue_is_fifo_and_rejects_duplicates`; `test_api.py` → `test_order_without_a_free_courier_waits_then_goes_to_the_next_courier_that_comes_online` |
+| `BR-16` one job, no offline while busy | `Courier` | `test_courier.py` → `test_busy_courier_cannot_take_a_second_order`, `test_busy_courier_cannot_go_offline`, `test_offline_courier_cannot_be_assigned`, `test_complete_delivery_without_job_is_refused` |
+| `BR-16` only the assigned courier | `DeliveryService._require_own_job` | `test_domain.py` → `test_pick_up_by_the_wrong_courier_is_a_conflict_that_names_the_owner`; `test_api.py` → `test_wrong_courier_gets_409_and_busy_courier_cannot_go_offline` |
+| No half-save (fake `OrderingGateway`) | `DeliveryService.deliver`, `go_online` | `test_domain.py` → `test_deliver_with_ordering_down_writes_nothing`, `test_go_online_with_ordering_down_keeps_courier_offline_and_queue_intact`, `test_deliver_succeeds_even_if_the_queue_sync_fails` (V1); `test_api.py` → `test_ordering_down_gives_503_and_keeps_the_job` |
+| Atomic two-table writes | `SqliteCourierRepository.assign_job` / `complete_job` | `test_dal.py` → `test_a_failed_assign_job_rolls_back_the_courier_row`, `test_complete_job_frees_the_courier_and_removes_the_job` |
+| `BR-18` persistence & damaged state | `DeliveryDatabase`, `Sqlite*Repository` | `test_dal.py` → `test_couriers_are_seeded_offline_and_without_jobs`, `test_job_survives_a_restart_round_trip`, `test_seeding_runs_only_once_so_runtime_changes_are_kept`, `test_districts_are_seeded_in_both_directions_with_a_same_district_distance` (V6), `test_corrupt_database_file_is_reported` |
+| Gateway error translation (anti-corruption) | `HttpxOrderingGateway` | `test_gateway.py` → `test_mark_delivered_sends_courier_id_and_reads_customer_district`, `test_ordering_refusals_become_domain_errors` (400/404/409/500), `test_unreachable_ordering_becomes_service_unavailable`, `test_timeout_becomes_service_unavailable` |
+| API codes, JSON shape, logging | `create_delivery_router`, `ErrorMapper`, `RequestLogger` | `test_api.py` → `test_full_delivery_flow_over_http` (`200`), `test_wrong_courier_gets_409_...` (`409`), `test_ordering_down_gives_503_and_keeps_the_job` (`503`), `test_missing_field_is_400_invalid_request_not_422` (V5), `test_login_accepts_lowercase_id_and_rejects_a_bad_pin` (`400`/`404`), `test_refusals_and_requests_are_written_to_the_log_file` (`F18`), `test_openapi_lists_all_delivery_endpoints` |
+| Team-wide machine codes | `DomainError.default_code` | `test_courier.py` → `test_refusals_carry_the_team_wide_machine_codes` |
 
 ---
 
@@ -148,10 +158,31 @@ I checked every Delivery endpoint against the brief (`F12–F16`, `BR-14..BR-16`
 |---|---|---|
 | `Courier extends PlatformParticipant` (PIN stored in the e-mail slot, `setAvailable(boolean)`) | `Courier` (private fields, properties, `go_online`/`go_offline`/`assign`/`complete_delivery`, real `pin`) | no inheritance needed; intention-revealing methods instead of a boolean setter |
 | `CourierDispatcher` (selects **and** persists) | `CourierDispatcher` (selects) + `DeliveryService._dispatch_waiting_to` | persistence and the remote call moved to the Controller; dispatcher is pure |
-| `CourierController` (`loginCourier`, `pickUpOrder`, `deliverOrder`, `setAvailability`) | `DeliveryService` + `DeliveryRouter` | controller split into domain coordinator and thin HTTP tier; `Order.pickUp/deliver` are now calls to Ordering |
+| `CourierController` (`loginCourier`, `pickUpOrder`, `deliverOrder`, `setAvailability`) | `DeliveryService` + `create_delivery_router()` | controller split into domain coordinator and thin HTTP tier; `Order.pickUp/deliver` are now calls to Ordering |
 | `OrderRepository.enqueueWaitingOrder / dequeueWaitingOrder` | `WaitingQueueRepository` + `waiting_queue` table | the queue belongs to Delivery |
 | `CourierRepository` (`findById`, `findAll`, `save`) | `CourierRepository` + `find_job_by_order`, `assign_job`, `complete_job` | atomic multi-row writes |
 | `DistrictRepository.distanceKm` | `DistrictRepository.distance_km`, `is_known_district` | own copy of the distances |
 | `JsonCourierRepository` + `CourierJsonMapper` | `SqliteCourierRepository` + `DeliveryDatabase` | explicit columns, parameterised SQL |
-| `AuditLogger` (`logs/foodflow.log`) | `logging` + `RequestLogger` + `ErrorMapper` (`logs/delivery.log`) | one log per service |
-| `java.time.Clock` / `--time=` | `Clock` Protocol, `OffsetClock`, `FOODFLOW_TIME` | same idea, env var |
+| `AuditLogger` (`logs/foodflow.log`) | `logging` + `RequestLogger` + `ErrorMapper` (`logs/delivery.log`, `configure_logger`) | one log per service |
+| `java.time.Clock` / `--time=` | `Clock` Protocol, `OffsetClock`, `make_clock`, `FOODFLOW_TIME` | same idea, env var |
+
+---
+
+## 8. Design-to-Code Deviations (what changed between the diagrams of PR #46 and the implemented code)
+
+Rule of this project: code must not drift from the DCDs (iteration plan, risk R6). Everything below is already drawn in the updated `.puml` files of this PR.
+
+| # | Diagram of PR #46 | Implemented code (`services/delivery/`) | Why |
+|---|---|---|---|
+| D-1 | class `DeliveryRouter` with `_service` and `__init__(service)` | module function `create_delivery_router(service) -> APIRouter` in `api/routes.py`; the routes are closures over `service` | Same convention as Catalog and Ordering; a router needs no state of its own. |
+| D-2 | class `DeliveryAppFactory` with static `build_app()`, `create_app(service)`, `make_clock()` | module functions `create_app(db_path, seed_data_dir, log_path, clock, ordering_gateway, service)`, `make_clock`, `configure_logger` in `main.py` | The Dockerfile starts `uvicorn services.delivery.main:create_app --factory`, so `create_app` must be callable without arguments; the optional keyword parameters let tests inject a fake gateway, a clock or a whole service. `build_app` was not needed. |
+| D-3 | `ErrorMapper` and `RequestLogger` without constructor | both take the service logger (`__init__(logger)`) | They write to `logs/delivery.log` (`F18`). |
+| D-4 | `ErrorMapper.map_domain_error` only; body `{"detail": ...}` | plus `map_invalid_request` (FastAPI `422` → `400`, code `INVALID_REQUEST`); body `{"detail": ..., "code": ...}`; DTO `ErrorResponse` | Finding V5 and the contract's error envelope. |
+| D-5 | `DomainError(message, code)` | adds the class attribute `default_code` (`VALIDATION_ERROR`, `NOT_FOUND`, `CONFLICT`, `SERVICE_UNAVAILABLE`) | The first draft derived the code from the class name; Catalog and Ordering already used these four codes, and the client relies on them. |
+| D-6 | `DeliveryDatabase`: `connect`, `initialize`, `_create_schema`, `_seed_*` | adds `transaction()` (context manager: commit, rollback, always close) and `_read_json` | One place guarantees "all or nothing" and a closed connection for every repository method. |
+| D-7 | `SqliteCourierRepository` | adds the static helper `_update_courier_row` | `save`, `assign_job` and `complete_job` share the same `UPDATE`. |
+| D-8 | `HttpxOrderingGateway` | adds `close()` | Releases the `httpx.Client`. |
+
+**Held unchanged:** all business rules; the three tiers and the domain-owned ports; `DeliveryService` / `CourierDispatcher` responsibilities and method signatures; the algorithms of Section 3; the five design decisions of Section 4; the `delivery.db` schema. Not verified automatically: the *Service-Down* DSD Part C against a crash between two local writes (the repair path `find_job_by_order` → drop stale queue entry is covered by the code but has no dedicated test).
+
+GRASP / SOLID evidence for these classes: [`i3-grasp-solid-verification.md`](i3-grasp-solid-verification.md).
