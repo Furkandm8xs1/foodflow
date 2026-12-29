@@ -49,7 +49,7 @@ On Windows use `.venv\Scripts\pip` and `.venv\Scripts\python` instead of `.venv/
 .venv/bin/python -m pytest
 ```
 
-This runs all 123 tests: Catalog 33, Ordering 16, Delivery 56, client 12, 3 cross-service contract tests and 3 infrastructure tests. You can also run one service at a time, for example `.venv/bin/python -m pytest services/delivery`. The tests use a fixed clock, temporary SQLite files and fake gateways, so they never need a running service.
+This runs all 123 tests: Catalog 33, Ordering 16, Delivery 56, client 12, 3 cross-service contract tests and 3 infrastructure tests. You can also run one service at a time, for example `.venv/bin/python -m pytest services/delivery`. The tests use a fixed clock, temporary SQLite files and fake gateways; the contract tests in `tests/test_contracts.py` connect the real `httpx` gateways to the real FastAPI apps in the same process. No test needs a running service.
 
 ## Start the services
 
@@ -190,6 +190,8 @@ requirements.txt, pyproject.toml
 - **Design overview:** [`docs/design/README.md`](docs/design/README.md)
 - **Design-to-code traceability (D8):** [`docs/design/i3-design-to-code.md`](docs/design/i3-design-to-code.md)
 - **Java-to-Python porting & Catalog verification (D8):** [`docs/design/i3-pythonic-porting-and-catalog.md`](docs/design/i3-pythonic-porting-and-catalog.md)
+- **Design decisions and GRASP/SOLID check:** [`i3-design-decisions.md`](docs/design/i3-design-decisions.md), [`i3-grasp-solid-verification.md`](docs/design/i3-grasp-solid-verification.md)
+- **Final report (D8):** [`docs/I3-report.pdf`](docs/I3-report.pdf)
 - **Iteration plan and roles:** [`docs/iteration-plan.md`](docs/iteration-plan.md)
 - **Sample run:** [`docs/sample-run.txt`](docs/sample-run.txt)
 - **AI usage log:** [`docs/ai-usage-log.md`](docs/ai-usage-log.md)
